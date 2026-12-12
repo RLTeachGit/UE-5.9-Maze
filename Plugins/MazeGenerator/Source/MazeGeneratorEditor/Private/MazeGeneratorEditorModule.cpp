@@ -7,6 +7,10 @@
 #include "Editor.h"
 #include "FileHelpers.h"
 #include "ToolMenus.h"
+#include "PropertyEditorModule.h"
+#include "IDetailCustomization.h"
+#include "DetailLayoutBuilder.h"
+#include "DetailCategoryBuilder.h"
 #include "DesktopPlatformModule.h"
 #include "IDesktopPlatform.h"
 #include "ContentBrowserModule.h"
@@ -19,15 +23,79 @@
 #include "Misc/Paths.h"
 #include "Misc/PackageName.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 #include "UObject/StrongObjectPtr.h"
 
 #define LOCTEXT_NAMESPACE "MazeGeneratorEditor"
+
+/**
+ * Moves the Maze settings to the top of the Details panel, directly under Transform.
+ * Without this they sit below every component section (Static Mesh, Materials, Physics...).
+ */
+class FMazeActorDetails : public IDetailCustomization
+{
+public:
+	static TSharedRef<IDetailCustomization> MakeInstance()
+	{
+		return MakeShared<FMazeActorDetails>();
+	}
+
+	virtual void CustomizeDetails(IDetailLayoutBuilder& DetailBuilder) override
+	{
+		DetailBuilder.SortCategories([](const TMap<FName, IDetailCategoryBuilder*>& Categories)
+		{
+			// Transform stays first. Everything else moves down to make room for the Maze sections.
+			static const FName TransformName("TransformCommon");
+			int32 TransformOrder = MAX_int32;
+			for (const TPair<FName, IDetailCategoryBuilder*>& Pair : Categories)
+			{
+				TransformOrder = FMath::Min(TransformOrder, Pair.Value->GetSortOrder());
+			}
+			if (IDetailCategoryBuilder* const* Transform = Categories.Find(TransformName))
+			{
+				TransformOrder = (*Transform)->GetSortOrder();
+			}
+
+			int32 NextMazeOrder = TransformOrder + 1;
+			for (const TPair<FName, IDetailCategoryBuilder*>& Pair : Categories)
+			{
+				const FString Name = Pair.Key.ToString();
+				if (Pair.Key == TransformName)
+				{
+					continue;
+				}
+				if (Name == TEXT("Maze"))
+				{
+					Pair.Value->SetSortOrder(TransformOrder + 1);
+				}
+				else if (Name.StartsWith(TEXT("Maze|")))
+				{
+					Pair.Value->SetSortOrder(++NextMazeOrder);
+				}
+				else if (Pair.Value->GetSortOrder() >= TransformOrder)
+				{
+					Pair.Value->SetSortOrder(Pair.Value->GetSortOrder() + 100);
+				}
+			}
+		});
+	}
+};
 
 class FMazeGeneratorEditorModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override
 	{
+		FPropertyEditorModule& PropertyModule = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		PropertyModule.RegisterCustomClassLayout(AMazeActor::StaticClass()->GetFName(),
+			FOnGetDetailCustomizationInstance::CreateStatic(&FMazeActorDetails::MakeInstance));
+
+		// Show the Maze settings under the General filter button as well as All.
+		PropertyModule.FindOrCreateSection(AMazeActor::StaticClass()->GetFName(), "General", LOCTEXT("General", "General"))->AddCategory("Maze");
+		PropertyModule.NotifyCustomizationModuleChanged();
+
 		BakeHandle = AMazeActor::OnBakeRequested.AddRaw(this, &FMazeGeneratorEditorModule::BakeActorWithDialog);
 
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FMazeGeneratorEditorModule::RegisterMenus));
@@ -42,6 +110,13 @@ public:
 	virtual void ShutdownModule() override
 	{
 		ImportCommand.Reset();
+		if (FPropertyEditorModule* PropertyModule = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
+		{
+			if (UObjectInitialized())
+			{
+				PropertyModule->UnregisterCustomClassLayout(AMazeActor::StaticClass()->GetFName());
+			}
+		}
 		AMazeActor::OnBakeRequested.Remove(BakeHandle);
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);

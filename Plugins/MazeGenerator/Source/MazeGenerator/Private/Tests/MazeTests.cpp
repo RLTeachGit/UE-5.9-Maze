@@ -1,4 +1,7 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "Templates/SubclassOf.h"
 #include "MazeGrid.h"
 #include "MazeAlgorithm.h"
 #include "MazeLibrary.h"
@@ -221,6 +224,11 @@ bool FMazeActorTest::RunTest(const FString& Parameters)
 		Maze->Tick(1.f);
 		TestFalse(TEXT("finished after the rest"), Maze->IsPlayingGeneration());
 		TestEqual(TEXT("finished maze shown"), CountInstances(TEXT("WallInstances")), 242);
+
+		// The debug line can be switched on and off, including across a regenerate.
+		Maze->SetShowSolutionPath(true);
+		Maze->GenerateMaze();
+		Maze->SetShowSolutionPath(false);
 
 		// A different size and algorithm through the same path.
 		Maze->Width = 4;

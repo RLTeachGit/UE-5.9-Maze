@@ -1,4 +1,5 @@
 #include "MazeGrid.h"
+#include "UObject/Package.h"
 
 DEFINE_LOG_CATEGORY(LogMaze);
 

@@ -8,6 +8,7 @@
 class UMazeGrid;
 class UMazeAlgorithm;
 class UInstancedStaticMeshComponent;
+class ULineBatchComponent;
 class UStaticMesh;
 class UMaterialInterface;
 class AMazeActor;
@@ -87,6 +88,22 @@ public:
 	/** Optional material for the floor. Leave empty to use the mesh's own material. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Look")
 	TObjectPtr<UMaterialInterface> FloorMaterial;
+
+	// --------------------------------------------------------------- Debug
+
+	/** Draw a line along the shortest route from the start cell to the end cell, in the editor and in game. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Maze|Debug")
+	bool bShowSolutionPath = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Debug")
+	FLinearColor SolutionPathColor = FLinearColor(0.f, 1.f, 0.2f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Debug", meta = (ClampMin = "0.0"))
+	float SolutionPathThickness = 12.f;
+
+	/** Turn the solution path line on or off while the game is running. */
+	UFUNCTION(BlueprintCallable, Category = "Maze|Debug")
+	void SetShowSolutionPath(bool bShow);
 
 	// ---------------------------------------------------------- Generation
 
@@ -205,7 +222,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> FloorInstances;
 
+	/** Holds the solution path line. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
+	TObjectPtr<ULineBatchComponent> DebugLines;
+
 private:
+	/** Redraw or remove the solution path line to match Show Solution Path. */
+	void UpdateSolutionPathLine();
+
 	/** Make a new grid and run the algorithm on it, without touching the visuals. */
 	void GenerateGridData();
 	void ShowGrid(UMazeGrid* GridToShow);

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "Templates/SubclassOf.h"
 #include "Math/RandomStream.h"
 #include "MazeAlgorithm.generated.h"
 

@@ -3,6 +3,7 @@
 #include "MazeAlgorithm.h"
 #include "MazeLibrary.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/LineBatchComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
@@ -25,6 +26,10 @@ AMazeActor::AMazeActor()
 	FloorInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("FloorInstances"));
 	FloorInstances->SetupAttachment(SceneRoot);
 
+	DebugLines = CreateDefaultSubobject<ULineBatchComponent>(TEXT("DebugLines"));
+	DebugLines->SetupAttachment(SceneRoot);
+	DebugLines->SetHiddenInGame(false);
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMesh.Succeeded())
 	{
@@ -41,6 +46,11 @@ void AMazeActor::OnConstruction(const FTransform& Transform)
 	if (bGenerateAutomatically && !bPlaying)
 	{
 		GenerateMaze();
+	}
+	else
+	{
+		// The line is drawn in world space, so it has to follow the actor when it is moved.
+		UpdateSolutionPathLine();
 	}
 }
 
@@ -123,12 +133,12 @@ void AMazeActor::PlayGeneration(float StepsPerSecond)
 	PlaybackGrid->Initialize(Grid->GetWidth(), Grid->GetHeight());
 	PlaybackGrid->StartCell = Grid->StartCell;
 	PlaybackGrid->EndCell = Grid->EndCell;
+	bPlaying = true;   // Set first so the solution line stays hidden until the maze is finished.
 	ShowGrid(PlaybackGrid);
 
 	PlaybackRate = FMath::Max(StepsPerSecond, 0.1f);
 	PlaybackIndex = 0;
 	PlaybackAccumulator = 0.f;
-	bPlaying = true;
 	SetActorTickEnabled(true);
 }
 
@@ -192,6 +202,49 @@ void AMazeActor::ShowGrid(UMazeGrid* GridToShow)
 	{
 		BuildVisuals(GridToShow);
 	}
+	UpdateSolutionPathLine();
+}
+
+void AMazeActor::SetShowSolutionPath(bool bShow)
+{
+	bShowSolutionPath = bShow;
+	UpdateSolutionPathLine();
+}
+
+void AMazeActor::UpdateSolutionPathLine()
+{
+	if (!DebugLines)
+	{
+		return;
+	}
+	DebugLines->Flush();
+
+	// Nothing to show while the maze is still being carved: the route does not exist yet.
+	if (!bShowSolutionPath || bPlaying || !Grid)
+	{
+		return;
+	}
+
+	const TArray<FVector> Path = GetSolutionPath();
+	if (Path.Num() == 0)
+	{
+		return;
+	}
+
+	// Lift the line off the floor so it is not hidden inside it.
+	const FVector Lift = GetActorUpVector() * FMath::Min(WallHeight * 0.25f, 50.f);
+	TArray<FBatchedLine> Lines;
+	Lines.Reserve(Path.Num());
+	for (int32 Index = 1; Index < Path.Num(); ++Index)
+	{
+		Lines.Emplace(Path[Index - 1] + Lift, Path[Index] + Lift, SolutionPathColor, 0.f, SolutionPathThickness, SDPG_World);
+	}
+	DebugLines->DrawLines(Lines);
+
+	// A ring at each end: small at the start, large at the goal.
+	const float Radius = CellSize * 0.1f;
+	DebugLines->DrawSphere(Path[0] + Lift, Radius, 12, SolutionPathColor, 0.f, SDPG_World, SolutionPathThickness * 0.5f);
+	DebugLines->DrawSphere(Path.Last() + Lift, Radius * 2.f, 16, SolutionPathColor, 0.f, SDPG_World, SolutionPathThickness * 0.5f);
 }
 
 void AMazeActor::NotifyFinished()
