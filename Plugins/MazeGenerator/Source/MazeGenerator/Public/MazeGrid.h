@@ -88,6 +88,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Maze")
 	bool AddWall(FIntPoint Cell, EMazeDirection Direction);
 
+	/** Forget the recorded steps but keep the walls as they are. */
+	UFUNCTION(BlueprintCallable, Category = "Maze")
+	void ClearSteps() { Steps.Reset(); }
+
 	/** Every carve made since the grid was last reset, in order. Used to replay generation. */
 	UFUNCTION(BlueprintPure, Category = "Maze")
 	const TArray<FMazeStep>& GetSteps() const { return Steps; }

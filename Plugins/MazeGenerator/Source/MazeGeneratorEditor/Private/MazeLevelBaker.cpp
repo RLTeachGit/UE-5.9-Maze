@@ -1,6 +1,9 @@
 #include "MazeLevelBaker.h"
 #include "MazeGrid.h"
 #include "MazeLibrary.h"
+#include "MazeGameMode.h"
+#include "MazeMapData.h"
+#include "GameFramework/WorldSettings.h"
 
 #include "Editor.h"
 #include "LevelEditorSubsystem.h"
@@ -176,6 +179,21 @@ bool MazeLevelBaker::BakeToNewLevel(const FMazeBakeParams& Params, const FString
 			Exit->SetFolderPath(TEXT("Maze"));
 			Exit->Tags.Add(TEXT("MazeExit"));
 		}
+	}
+
+	// The maze layout, so the Maze Map widget still works in the baked level.
+	if (AMazeMapData* MapData = World->SpawnActor<AMazeMapData>(FVector::ZeroVector, FRotator::ZeroRotator))
+	{
+		MapData->SetMaze(Grid.Get(), Settings.CellSize);
+		MapData->SetActorLabel(TEXT("Maze_MapData"));
+		MapData->SetFolderPath(TEXT("Maze"));
+	}
+
+	// Play as a walking Maze Character, so the player cannot fly over the walls.
+	if (AWorldSettings* WorldSettings = World->GetWorldSettings())
+	{
+		WorldSettings->Modify();
+		WorldSettings->DefaultGameMode = AMazeGameMode::StaticClass();
 	}
 
 	// Basic outdoor lighting so the level is playable straight away. All movable, so nothing needs building.

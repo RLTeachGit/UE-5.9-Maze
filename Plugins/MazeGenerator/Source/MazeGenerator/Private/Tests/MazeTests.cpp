@@ -245,3 +245,58 @@ bool FMazeActorTest::RunTest(const FString& Parameters)
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "MazeCharacter.h"
+#include "MazeGameMode.h"
+#include "MazeMapData.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePlayerTest, "Maze.Player.CharacterAndStart", MazeTestFlags)
+bool FMazePlayerTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+	Context.SetCurrentWorld(World);
+
+	// The game mode hands out the walking character, not the default flying pawn.
+	TestTrue(TEXT("game mode uses Maze Character"), GetDefault<AMazeGameMode>()->DefaultPawnClass == AMazeCharacter::StaticClass());
+
+	AMazeCharacter* Character = World->SpawnActor<AMazeCharacter>(FVector(0.0, 0.0, 500.0), FRotator::ZeroRotator);
+	TestNotNull(TEXT("character spawned"), Character);
+	if (Character)
+	{
+		TestTrue(TEXT("has a capsule that blocks"), Character->GetCapsuleComponent()->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+		TestTrue(TEXT("walks rather than flies"), Character->GetCharacterMovement()->DefaultLandMovementMode == MOVE_Walking);
+		// The highest point of a jump is v^2 / 2g, which must stay well below the default 300 unit walls.
+		const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+		const float JumpHeight = FMath::Square(Movement->JumpZVelocity) / (2.f * FMath::Abs(Movement->GetGravityZ()));
+		TestTrue(TEXT("cannot jump over a wall"), JumpHeight < 150.f);
+	}
+
+	// The player starts standing in the maze's start cell, wherever the maze has been placed.
+	AMazeActor* Maze = World->SpawnActor<AMazeActor>(FVector(1000.0, 2000.0, 50.0), FRotator::ZeroRotator);
+	if (Maze)
+	{
+		Maze->StartCell = FIntPoint(2, 3);
+		const FVector Start = Maze->GetPlayerStartTransform().GetLocation();
+		TestEqual(TEXT("start location"), Start, FVector(1000.0 + 2 * 400.0, 2000.0 + 3 * 400.0, 150.0));
+		Maze->StartCell = FIntPoint(-5, 9999);
+		TestEqual(TEXT("out of range start is moved into the maze"), Maze->GetPlayerStartTransform().GetLocation(), FVector(1000.0, 2000.0 + 9 * 400.0, 150.0));
+
+		// Baked levels keep the layout in a Maze Map Data actor, without the carving history.
+		AMazeMapData* MapData = World->SpawnActor<AMazeMapData>();
+		MapData->SetMaze(Maze->GetGrid(), 250.f);
+		TestEqual(TEXT("map data keeps the walls"), MaskString(MapData->Grid), MaskString(Maze->GetGrid()));
+		TestEqual(TEXT("map data drops the steps"), MapData->Grid->GetSteps().Num(), 0);
+		TestEqual(TEXT("map data keeps the cell size"), MapData->CellSize, 250.f);
+	}
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

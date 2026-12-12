@@ -10,12 +10,17 @@ public class MazeGenerator : ModuleRules
 		{
 			"Core",
 			"CoreUObject",
-			"Engine"
+			"Engine",
+			"UMG",
+			"EnhancedInput"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"Json"
+			"Json",
+			"InputCore",
+			"Slate",
+			"SlateCore"
 		});
 	}
 }

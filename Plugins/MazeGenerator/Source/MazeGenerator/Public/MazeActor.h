@@ -129,6 +129,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Maze")
 	bool IsPlayingGeneration() const { return bPlaying; }
 
+	/** The grid currently on screen: the partly carved maze during Play Generation, otherwise the finished maze. */
+	UFUNCTION(BlueprintPure, Category = "Maze")
+	UMazeGrid* GetDisplayedGrid() const { return (bPlaying && PlaybackGrid) ? PlaybackGrid : Grid; }
+
+	/** Where a player should spawn: standing in the start cell. Works before the maze has been generated. */
+	UFUNCTION(BlueprintPure, Category = "Maze")
+	FTransform GetPlayerStartTransform() const;
+
 	/** The maze data. Empty until a maze has been generated or loaded. */
 	UFUNCTION(BlueprintPure, Category = "Maze")
 	UMazeGrid* GetGrid() const { return Grid; }

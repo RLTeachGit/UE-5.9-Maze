@@ -396,6 +396,14 @@ void AMazeActor::BakeToLevel()
 }
 #endif
 
+FTransform AMazeActor::GetPlayerStartTransform() const
+{
+	const FIntPoint Cell(FMath::Clamp(StartCell.X, 0, FMath::Max(Width, 1) - 1), FMath::Clamp(StartCell.Y, 0, FMath::Max(Height, 1) - 1));
+	// 100 units up so a standard character capsule (88 half-height) starts just above the floor.
+	const FVector Location = GetCellWorldLocation(Cell) + GetActorUpVector() * 100.f;
+	return FTransform(FRotator(0.f, GetActorRotation().Yaw, 0.f), Location);
+}
+
 FVector AMazeActor::GetCellWorldLocation(FIntPoint Cell) const
 {
 	return GetActorTransform().TransformPosition(UMazeGrid::CellToLocalLocation(Cell, CellSize));
