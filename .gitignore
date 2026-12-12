@@ -28,3 +28,6 @@ Content/Collections/
 
 # Local Claude settings
 .claude/settings.local.json
+
+# Packaged plugin builds
+Packaged/

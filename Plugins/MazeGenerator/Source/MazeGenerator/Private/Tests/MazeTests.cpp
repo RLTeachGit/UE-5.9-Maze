@@ -253,6 +253,8 @@ bool FMazeActorTest::RunTest(const FString& Parameters)
 #include "MazeMapData.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DefaultPawn.h"
+#include "GameFramework/PlayerController.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePlayerTest, "Maze.Player.CharacterAndStart", MazeTestFlags)
 bool FMazePlayerTest::RunTest(const FString& Parameters)
@@ -285,6 +287,17 @@ bool FMazePlayerTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("start location"), Start, FVector(1000.0 + 2 * 400.0, 2000.0 + 3 * 400.0, 150.0));
 		Maze->StartCell = FIntPoint(-5, 9999);
 		TestEqual(TEXT("out of range start is moved into the maze"), Maze->GetPlayerStartTransform().GetLocation(), FVector(1000.0, 2000.0 + 9 * 400.0, 150.0));
+
+		// A flying player is swapped for a walking character in the start cell; a walking one is left alone.
+		Maze->StartCell = FIntPoint(1, 1);
+		APlayerController* Player = World->SpawnActor<APlayerController>();
+		APawn* Flyer = World->SpawnActor<ADefaultPawn>(FVector(0.0, 0.0, 5000.0), FRotator::ZeroRotator);
+		Player->Possess(Flyer);
+		ACharacter* Walker = Maze->GivePlayerMazeCharacter(Player);
+		TestNotNull(TEXT("flying player given a character"), Walker);
+		TestTrue(TEXT("player now controls the character"), Walker && Player->GetPawn() == Walker);
+		TestTrue(TEXT("character is in the start cell"), Walker && Walker->GetActorLocation().Equals(Maze->GetPlayerStartTransform().GetLocation(), 60.0));
+		TestNull(TEXT("walking player is left alone"), Maze->GivePlayerMazeCharacter(Player));
 
 		// Baked levels keep the layout in a Maze Map Data actor, without the carving history.
 		AMazeMapData* MapData = World->SpawnActor<AMazeMapData>();

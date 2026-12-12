@@ -12,6 +12,8 @@ class ULineBatchComponent;
 class UStaticMesh;
 class UMaterialInterface;
 class AMazeActor;
+class ACharacter;
+class UMazeMapWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMazeStepCarved, const FMazeStep&, Step, int32, StepIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMazeGenerationFinished, UMazeGrid*, Grid);
@@ -88,6 +90,46 @@ public:
 	/** Optional material for the floor. Leave empty to use the mesh's own material. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Look")
 	TObjectPtr<UMaterialInterface> FloorMaterial;
+
+	// -------------------------------------------------------------- Player
+
+	/**
+	 * When the game starts, give the player a walking character standing in the start cell.
+	 * This replaces Unreal's default flying camera, which can fly straight over the walls.
+	 * A player that is already a Character (for example from your own game mode) is left alone.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Player")
+	bool bUseMazeCharacter = true;
+
+	/** The character the player is given. Change it to use your own character Blueprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Player", meta = (EditCondition = "bUseMazeCharacter"))
+	TSubclassOf<ACharacter> PlayerCharacterClass;
+
+	/** Put a player into a walking character in the start cell now. Returns the new character, or nothing if the player already had one. */
+	UFUNCTION(BlueprintCallable, Category = "Maze|Player")
+	ACharacter* GivePlayerMazeCharacter(APlayerController* Player);
+
+	// ----------------------------------------------------------------- Map
+
+	/** When the game starts, put an overhead map of this maze on screen. Turn off to add the map yourself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Map")
+	bool bShowMap = true;
+
+	/** The map widget to use. Change it to a Widget Blueprint based on Maze Map Widget to restyle the map. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Map", meta = (EditCondition = "bShowMap"))
+	TSubclassOf<UMazeMapWidget> MapWidgetClass;
+
+	/** 0 shows the whole maze on the map. Any other number zooms in to that many cells across, centred on the player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Map", meta = (ClampMin = "0.0", EditCondition = "bShowMap"))
+	float MapCellsVisible = 0.f;
+
+	/** The map this maze put on screen, if any. Use it to change the map's options or remove it. */
+	UFUNCTION(BlueprintPure, Category = "Maze|Map")
+	UMazeMapWidget* GetMapWidget() const { return MapWidget; }
+
+	/** Put this maze's map on screen now (if it is not already there) and return it. */
+	UFUNCTION(BlueprintCallable, Category = "Maze|Map")
+	UMazeMapWidget* ShowMap();
 
 	// --------------------------------------------------------------- Debug
 
@@ -235,6 +277,11 @@ protected:
 	TObjectPtr<ULineBatchComponent> DebugLines;
 
 private:
+	/** Swap every flying player for a character. Tries again shortly if a player has no pawn yet. */
+	void GivePlayersMazeCharacters();
+	int32 PlayerSwapAttemptsLeft = 0;
+	FTimerHandle PlayerSwapTimer;
+
 	/** Redraw or remove the solution path line to match Show Solution Path. */
 	void UpdateSolutionPathLine();
 
@@ -249,6 +296,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMazeGrid> Grid;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMazeMapWidget> MapWidget;
 
 	/** The partly carved maze shown while Play Generation is running. */
 	UPROPERTY(Transient)

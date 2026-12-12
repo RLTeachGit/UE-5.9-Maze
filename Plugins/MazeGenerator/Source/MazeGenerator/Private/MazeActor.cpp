@@ -2,6 +2,11 @@
 #include "MazeGrid.h"
 #include "MazeAlgorithm.h"
 #include "MazeLibrary.h"
+#include "MazeCharacter.h"
+#include "MazeMapWidget.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/LineBatchComponent.h"
 #include "Engine/StaticMesh.h"
@@ -16,6 +21,13 @@ AMazeActor::AMazeActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
+
+#if WITH_EDITORONLY_DATA
+	// In World Partition levels (such as the Open World template) actors are normally loaded only
+	// when the player is near them. A maze must always be loaded: the Level Blueprint and the game
+	// mode both need to find it when the game starts.
+	bIsSpatiallyLoaded = false;
+#endif
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -38,6 +50,8 @@ AMazeActor::AMazeActor()
 	}
 
 	Algorithm = UMazeAlgorithm_RecursiveBacktracker::StaticClass();
+	PlayerCharacterClass = AMazeCharacter::StaticClass();
+	MapWidgetClass = UMazeMapWidget::StaticClass();
 }
 
 void AMazeActor::OnConstruction(const FTransform& Transform)
@@ -64,6 +78,97 @@ void AMazeActor::BeginPlay()
 	{
 		GenerateMaze();
 	}
+
+	if (bShowMap)
+	{
+		ShowMap();
+	}
+
+	if (bUseMazeCharacter && HasAuthority())
+	{
+		// A player's pawn can arrive a moment after the level starts, so keep checking for a few seconds.
+		PlayerSwapAttemptsLeft = 30;
+		GivePlayersMazeCharacters();
+	}
+}
+
+UMazeMapWidget* AMazeActor::ShowMap()
+{
+	UWorld* World = GetWorld();
+	// Maps are for players looking at a screen: not the editor viewport and not a dedicated server.
+	if (MapWidget || !World || !World->IsGameWorld() || World->GetNetMode() == NM_DedicatedServer || !World->GetFirstLocalPlayerFromController())
+	{
+		return MapWidget;
+	}
+
+	MapWidget = CreateWidget<UMazeMapWidget>(World, MapWidgetClass ? MapWidgetClass.Get() : UMazeMapWidget::StaticClass());
+	if (MapWidget)
+	{
+		MapWidget->Maze = this;
+		MapWidget->CellsVisible = MapCellsVisible;
+		MapWidget->AddToViewport();
+	}
+	return MapWidget;
+}
+
+void AMazeActor::GivePlayersMazeCharacters()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	bool bWaitingForAPlayer = World->GetNumPlayerControllers() == 0;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Player = It->Get();
+		if (Player && !Player->GetPawn())
+		{
+			bWaitingForAPlayer = true;   // No pawn yet: it may still be on its way.
+		}
+		else if (Player)
+		{
+			GivePlayerMazeCharacter(Player);
+		}
+	}
+
+	if (bWaitingForAPlayer && --PlayerSwapAttemptsLeft > 0)
+	{
+		World->GetTimerManager().SetTimer(PlayerSwapTimer, this, &AMazeActor::GivePlayersMazeCharacters, 0.1f, false);
+	}
+}
+
+ACharacter* AMazeActor::GivePlayerMazeCharacter(APlayerController* Player)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Player || !PlayerCharacterClass)
+	{
+		return nullptr;
+	}
+
+	APawn* OldPawn = Player->GetPawn();
+	if (OldPawn && OldPawn->IsA<ACharacter>())
+	{
+		return nullptr;   // Already walking: leave the player's own character alone.
+	}
+
+	const FTransform Start = GetPlayerStartTransform();
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	ACharacter* Character = World->SpawnActor<ACharacter>(PlayerCharacterClass, Start, SpawnParameters);
+	if (!Character)
+	{
+		return nullptr;
+	}
+
+	Player->Possess(Character);
+	Player->SetControlRotation(Start.Rotator());
+	if (OldPawn)
+	{
+		OldPawn->Destroy();
+	}
+	return Character;
 }
 
 void AMazeActor::GenerateGridData()
