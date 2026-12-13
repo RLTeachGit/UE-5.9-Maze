@@ -1,0 +1,322 @@
+# Maze: a rapid level layout tool for Unreal Engine 5.9
+
+This project is a **rapid level layout tool**. Its purpose is to help you design **rapid prototypes**: get a playable level on screen in minutes, so you can test an idea before spending time on art or detail.
+
+You can lay out a level in two ways, and both use the same letters:
+
+| Way | What you do |
+|---|---|
+| [Draw it in Excel](#part-1-draw-a-level-in-excel) | Type one letter in each cell and Unreal builds the walls, floors, doors and windows for you. |
+| [Build it yourself](#part-2-build-your-own-level) | Make the level by hand in Unreal, then drop markers on the floor for the start, goal, pickups, enemies and teleporters. |
+
+Everything works from Blueprints and the editor. You do not need to write any C++.
+
+![level_1 built in Unreal, seen from above with the roof off](Documentation/images/unreal_level_top.jpg)
+
+*`level_1` built from its spreadsheet, seen from above with the roof off. The green and red beacons are the start and the goal; the small discs and posts are pickups, enemies and the teleporter.*
+
+## Contents
+
+- [Getting started](#getting-started)
+- [Part 1: Draw a level in Excel](#part-1-draw-a-level-in-excel)
+- [Part 2: Build your own level](#part-2-build-your-own-level)
+- [Controls and look settings](#controls-and-look-settings)
+- [Quick reference](#quick-reference)
+- [More documentation](#more-documentation)
+- [Licence](#licence)
+
+## Getting started
+
+1. Install **Unreal Engine 5.9**. The project works on both Mac and Windows.
+2. Clone or download this repository.
+3. Open `Maze.uproject`. The first time, Unreal asks to build the `MazeGenerator` plugin; choose **Yes**. This needs Xcode on a Mac or Visual Studio on Windows.
+4. The project opens on `Level_1`. Press **Play** to walk around it.
+
+The tool itself is the plugin in `Plugins/MazeGenerator`. To use it in another project, copy that folder into the other project's `Plugins` folder.
+
+## Part 1: Draw a level in Excel
+
+A floor plan is a grid of cells. Each cell is one tile of the level, one metre across. You type a letter or symbol in each cell to say what is there.
+
+The project comes with a workbook, `Content/Levels/All Levels.xlsx`. It has one tab for each level and a README tab with the rules and a table that checks your plans as you type.
+
+![The level 4 tab in Excel](Documentation/images/excel_level_4.png)
+
+*The level 4 tab. The colours are added by the workbook to make the plan easy to read; only the letters matter.*
+
+### The letters
+
+| Type this | It means | Notes |
+|---|---|---|
+| `#` | Wall | One cell in the plan. Built 25 cm thick. |
+| `.` | Floor | Room floor. |
+| `:` | Corridor floor | Works like floor. Optional. |
+| `D` | Doorway | Replaces a `#` in a straight wall, with floor on both sides. |
+| `W` | Window | Replaces a `#` in a straight wall. You can see through it but not climb through. |
+| `S` | Player start | Exactly one in each level. |
+| `X` | Goal | At most one in each level. |
+| `P1`, `P2`, ... | Pickup | The number picks the entry in Pickup Classes. Use the same number as often as you like. |
+| `E1`, `E2`, ... | Enemy | The number picks the entry in Enemy Classes. Always give a number: `E` on its own means the goal. |
+| `T1`, `T2`, ... | Teleporter | `T2` takes the player to level 2 and puts them on its `S`. |
+| (empty) | Nothing | Leave the cell truly empty, with no spaces. |
+
+Letters can be capitals or lower case.
+
+### Rules for a plan that works
+
+- Every area of floor is closed in by `#` cells, including the corners.
+- A `D` or `W` sits in a straight piece of wall, never on a corner.
+- `S`, `X`, `P`, `E` and `T` go where floor would be. You do not need a dot as well.
+- Every room can be reached from `S` through doorways.
+- Titles and notes are fine on the sheet if at least one empty row or column separates them from the plan.
+- No merged cells and no formulas inside the plan.
+
+### Step 1: draw the plan
+
+1. Open `All Levels.xlsx` and choose a level tab, or copy one to start a new level (right-click the tab, **Move or Copy**, tick **Create a copy**) and rename it, for example *level 5*.
+2. Draw the walls with `#`, then fill the rooms with `.`
+3. Swap some wall cells for `D` (doorways) and `W` (windows).
+4. Add one `S`, and the pickups, enemies and teleporters you want.
+5. Look at the **Live checks** table on the README tab. It counts the S and X cells so you can see a mistake straight away.
+
+### Step 2: save it as CSV
+
+1. Click the tab of the level you want to save. CSV saves only the tab you are on.
+2. Choose **File > Save As** and pick **CSV UTF-8 (Comma delimited) (.csv)**.
+3. Name it after the level, ending in its number: `level_1.csv`, `level_2.csv`, ...
+4. Save it in the project's `Content/Levels` folder. If Excel warns about losing features, choose to keep the CSV format.
+5. Repeat for each level tab. Keep the `.xlsx` as your master copy.
+
+> The number on the end of the name matters: it is how a teleporter finds the level. `T2` looks for the plan called `level_2` in the same folder.
+
+### Step 3: bring it into Unreal
+
+1. In Unreal, open the **Content Browser** and go to the **Levels** folder.
+2. Drag the `.csv` file from Finder (Mac) or Explorer (Windows) **onto the Content Browser panel**. It becomes a blue **Room Floor Plan** asset with the same name. Copying the file into the folder outside Unreal is not enough.
+3. Drag the Room Floor Plan asset from the Content Browser **into the level**. A **Room Level** appears, built from your plan.
+4. Press **F** to frame it. Yellow discs show pickups, orange posts show enemies and blue discs show teleporters. These are only seen in the editor.
+
+> If there is a mistake in the plan, the import stops and tells you the cell, for example *Cell H7: 'Q' is not a floor plan symbol*. Fix that cell, save the CSV and drag it in again.
+
+![The same level from the side](Documentation/images/unreal_level_angle.jpg)
+
+*The same level from the side. Each W is a window and each D is a doorway.*
+
+### Step 4: say what the pickups and enemies are
+
+Select the Room Level in the level and look at the **Details** panel, under **Rooms**.
+
+| Setting | What to put in it |
+|---|---|
+| Pickup Classes | Add an entry for each kind of pickup. Entry 0 is used for every P1, entry 1 for every P2, and so on. For example entry 0 = `BP_Coin`. |
+| Enemy Classes | The same for enemies: entry 0 is E1, entry 1 is E2. |
+| Door Class | Optional. An actor to put in every doorway, such as your own door Blueprint. |
+| Roof | Tick it to put a roof on. Leave it off while you are building so you can see in. |
+
+Press **Play**. You start on the `S` cell as a walking character, with a map of the level in the corner.
+
+![Inside the hall of level_1 in the editor](Documentation/images/unreal_level_close.jpg)
+
+*Inside the hall of `level_1` in the editor. Orange posts mark enemies, and the blue disc at the far end is the T2 teleporter. In the game these are replaced by your own pickups and enemies.*
+
+### Step 5: link levels with teleporters
+
+1. Import all your plans into the same Content Browser folder: `level_1`, `level_2`, `level_3`, ...
+2. Put a `T2` in level 1 where the way on should be, a `T3` in level 2, and so on. Add a `T1` in level 2 if you want a way back.
+3. Drag only `level_1` into your Unreal level. Walking onto a blue pad builds the next plan in the same place and puts you on its `S`.
+
+> All the plans are built by the same Room Level, so they share its Pickup Classes and Enemy Classes. P1 is the same kind of pickup in every level.
+
+### Changing a plan later
+
+Edit the tab in Excel and save the CSV again over the old one. Unreal notices and re-imports the plan, and every level that uses it rebuilds. If nothing happens, right-click the Room Floor Plan asset and choose **Reimport**.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A DataTable Options window when you drag the CSV in | Unreal did not recognise the file as a floor plan. Press Cancel and check the plan has walls, floor and only the letters in the table. |
+| A message naming a cell | That cell has something that is not a floor plan letter. Fix it, save, and drag the CSV in again. |
+| Nothing appears on a P or E cell in the game | There is no entry for that number in Pickup Classes or Enemy Classes. The Output Log says which. |
+| A teleporter does nothing | There is no plan with that number in the same folder. Check the name ends in the number, for example `level_2`. |
+| The level looks different from the sheet | The top row of the sheet is the far side of the level. Use the map in the corner of the screen: it is the same way up as the sheet. |
+
+## Part 2: Build your own level
+
+You do not have to use a floor plan. Build the level any way you like in Unreal: your own meshes, a landscape, several floors, anything. Then use **Level Markers** to add the same things the letters add: the start, the goal, pickups, enemies and teleporters.
+
+![Level Markers in the Unreal editor](Documentation/images/unreal_markers.jpg)
+
+*Level Markers in a level made from plain boxes in the Unreal editor. Each marker shows its letters above it.*
+
+### The two actors
+
+| Actor | How many | What it is for |
+|---|---|---|
+| Level Marker | One for each thing | Stands for one letter. Put it on the floor where the thing should be and choose its Kind and Number. |
+| Level Setup | One in the level | Holds the Pickup Classes and Enemy Classes lists, the same as on a Room Level. |
+
+Both are in the **Place Actors** panel. Open it from **Window > Place Actors** and type *Level* in its search box.
+
+### Step 1: build the level
+
+Make the floors and walls however you like. Make sure there is a floor with collision wherever the player, pickups and enemies will be.
+
+### Step 2: add a Level Setup
+
+1. Drag a **Level Setup** into the level. It can go anywhere; it is not seen in the game.
+2. In its Details panel, add entries to **Pickup Classes** (entry 0 is P1, entry 1 is P2, ...).
+3. Do the same for **Enemy Classes** (entry 0 is E1, entry 1 is E2, ...).
+
+### Step 3: place the markers, one at a time
+
+Every marker is placed the same way. Start with the player's start so you can test straight away.
+
+**The start (S)**
+
+1. Open the **Place Actors** panel (**Window > Place Actors**) and type *Level Marker* in its search box.
+2. Drag **Level Marker** from the panel into the viewport and let go over the floor where the player should begin.
+3. With the marker still selected, press **End**. It drops straight down onto the floor below it.
+4. In the **Details** panel find the **Level Marker** section and set **Kind** to **Start**. The marker turns green and shows **S** above it.
+5. Press **E** for the rotate tool and turn the marker until its arrow points the way the player should face.
+6. Press **Play**. You should begin on the marker. Press **Esc** to stop.
+
+**A pickup (P1)**
+
+1. Drag another **Level Marker** onto the floor and press **End**.
+2. A new marker is already a pickup with Number 1, so it shows **P1**. Leave **Kind** as **Pickup**.
+3. For a different kind of pickup, change **Number** to 2. It shows **P2** and uses entry 1 of Pickup Classes.
+4. To make more of the same, hold **Alt** (**Option** on a Mac) and drag the marker with the move tool (**W**). A copy is left behind each time.
+
+**An enemy (E1)**
+
+1. Place a marker and press **End**, then set **Kind** to **Enemy**. It turns orange and shows **E1**.
+2. Set **Number** to choose which entry of Enemy Classes to use (1 is entry 0).
+3. Turn the marker so its arrow points the way the enemy should face.
+
+**A teleporter (T2)**
+
+1. Place a marker where the way out of the level should be and set **Kind** to **Teleporter**. It turns blue.
+2. Set **Number** to the level it leads to. Number 2 shows **T2** and opens the map whose name ends in 2 (see Step 4).
+
+**The goal (X)**
+
+1. Place a marker and set **Kind** to **End**. It turns red and shows **X**. The Number is not used.
+2. Leave room around it: the player reaches the goal by walking onto the marker.
+
+**Check your work**
+
+- Every marker shows its letters above it, in the same colours as the spreadsheet, and the letters turn to face you.
+- The **Outliner** lists every Level Marker. Click one there and press **F** to fly to it.
+- There is exactly one **S**. If there are several, the player starts on the first one found.
+- Press **Play**: pickups and enemies appear on their markers and a blue pad appears on each teleporter.
+
+> If a pickup or enemy does not appear, its Number has no entry in the list on the Level Setup. The **Output Log** says which marker.
+
+| Kind | Letters | What happens when the game starts |
+|---|---|---|
+| Start | S | The player is put here, facing the way the marker's arrow faces, as a walking character. Use one. |
+| End | X | The goal. Walking onto it fires the Goal Reached event (see Step 5). |
+| Pickup | P1, P2, ... | The pickup from Pickup Classes appears on the marker. |
+| Enemy | E1, E2, ... | The enemy from Enemy Classes appears just above the marker, facing the marker's way. |
+| Teleporter | T1, T2, ... | A blue pad appears. Walking onto it opens the map with that number. |
+
+> For a one-off, set the marker's own **Actor Class**. It is used in place of the list on the Level Setup.
+
+### Step 4: link your maps with teleporters
+
+1. Save each level as its own map, with a name that ends in the level number: `Level_1`, `Level_2`, `Level_3`.
+2. In `Level_1`, place a Level Marker with Kind **Teleporter** and Number **2**.
+3. Give `Level_2` its own **Start** marker. When the player walks onto the pad in `Level_1`, `Level_2` opens and they begin on its S.
+
+If your maps have other names, set **Teleport Level Prefix** on the Level Setup. With the prefix *Castle*, T2 opens the map called *Castle2*.
+
+### Step 5: do something at the goal
+
+Nothing happens by itself when the player reaches X, so you decide. Make a Blueprint child of **Level Setup**, use it in your level, and add the **Goal Reached** event. From there you can show a message, open the next map or end the game. **Pickup Spawned** and **Enemy Spawned** events fire for each thing made, if you want to set them up.
+
+### Good to know
+
+- If you forget the Level Setup, one with default settings is made when the game starts. The start, goal and teleporters still work; pickups and enemies then need the marker's own Actor Class.
+- The start and goal markers are seen in the game. Untick **Show Start And Goal In Game** on a marker to hide it. The other markers are only ever seen in the editor.
+- The map in the corner of the screen needs a floor plan or a maze, so it is not shown in a level built by hand.
+- You can mix the two ways: put Level Markers in a level that also has a Room Level. Keep to one S.
+
+## Controls and look settings
+
+Both kinds of level use the same walking character, and its controls need no setup.
+
+| To do this | Keyboard and mouse | Gamepad or joystick |
+|---|---|---|
+| Walk | W A S D or the arrow keys | Left stick |
+| Look around | Move the mouse | Right stick |
+| Jump | Space | Bottom face button |
+
+### Changing how the view moves
+
+If looking around feels too fast, too slow or too twitchy, change it once for the whole project. You do not need a Blueprint, and every level uses the same settings.
+
+1. In Unreal choose **Edit > Project Settings**.
+2. In the list on the left, scroll down to **Plugins** and click **Maze Generator**.
+3. Change a setting in the **Look** section. It is saved straight away.
+4. Press **Play** to try it. Change one setting at a time so you can tell what it did.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Mouse Sensitivity | 0.5 | How fast the mouse turns the view. Lower is slower. |
+| Stick Turn Rate | 90 | How fast the stick turns left and right when pushed all the way, in degrees per second. 90 is a quarter turn each second. |
+| Stick Look Up Rate | 50 | The same for looking up and down. |
+| Stick Dead Zone | 0.2 | How far the stick must be pushed before anything happens, from 0 to 1. Also used for walking. |
+| Stick Curve | 2 | 1 makes the stick answer evenly. Higher numbers make small pushes gentler, for finer aiming. A full push is always full speed. |
+| Max Look Up / Max Look Down | 50 / 50 | How far the player can look up and down, in degrees. 90 is straight up or down. |
+| Invert Look Up Down | off | Swaps up and down, for the mouse and the stick. |
+
+### If something feels wrong
+
+| What you see | What to change |
+|---|---|
+| The view moves by itself with the stick at rest | Raise Stick Dead Zone a little, for example to 0.3. |
+| The stick is too fast or too slow | Lower or raise Stick Turn Rate and Stick Look Up Rate. |
+| Small movements are hard to control | Raise Stick Curve to 3. |
+| The player can look too far up or down, or not far enough | Change Max Look Up and Max Look Down. |
+| Up and down are the wrong way round | Tick Invert Look Up Down. |
+
+> To give one character different settings from the rest, untick **Use Project Look Settings** on that character and fill in its own **Look** settings.
+
+## Quick reference
+
+The letters are in [the table in Part 1](#the-letters).
+
+### Room Level settings (floor plan levels)
+
+| Setting | Default | What it does |
+|---|---|---|
+| Floor Plan | none | The Room Floor Plan asset to build. |
+| Pickup Classes / Enemy Classes | empty | What P1, P2, ... and E1, E2, ... are. Entry 0 is number 1. |
+| Teleport Floor Plans | empty | Where T1, T2, ... go, if you do not want to go by name. Needed for a packaged game. |
+| Door Class | none | An actor to put in every doorway. |
+| Roof | off | Adds a roof, with lights under it. |
+| Wall Thickness | 25 | How thick the walls are built. 100 fills the whole cell. |
+| Wall Height / Door Height | 300 / 220 | In Unreal units (centimetres). |
+| Window Bottom / Window Top | 100 / 220 | The height of the opening in a window. |
+| Use Maze Character | on | Gives the player a walking character on the S cell. |
+| Show Map | on | Puts a map of the level in the corner of the screen. |
+
+### Level Setup settings (levels you build yourself)
+
+| Setting | Default | What it does |
+|---|---|---|
+| Pickup Classes / Enemy Classes | empty | What P1, P2, ... and E1, E2, ... markers are. Entry 0 is number 1. |
+| Teleport Level Prefix | empty | The start of the name of the map a T marker opens. Empty uses this map's name without its number. |
+| Move Player To Start | on | Puts the player on the S marker when the game starts. |
+| Use Maze Character | on | Gives the player a walking character if they are not one already. |
+| Player Character Class | Maze Character | Your own character Blueprint, if you have one. |
+
+## More documentation
+
+- [Level Building Guide (PDF)](Documentation/Level%20Building%20Guide.pdf): this guide as a printable handout, with two extra diagrams.
+- [Plugin reference](Plugins/MazeGenerator/README.md): every setting and Blueprint node, plus the plugin's other features, such as generated mazes and locks and keys.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Richard Leinfellner.
