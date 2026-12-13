@@ -72,6 +72,20 @@ The map shows the walls, the player (an arrow), the start cell (green **S**) and
 
 `Maze Character` is a first-person character with a capsule collider. Controls work without any setup: WASD or arrow keys to move, mouse to look, Space to jump, or a gamepad's two sticks.
 
+How the view answers the mouse and a gamepad or joystick is set once for the whole project, in **Project Settings > Plugins > Maze Generator**. No Blueprint is needed.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Mouse Sensitivity | 0.5 | Multiplier for mouse look. Lower is slower. |
+| Stick Turn Rate | 90 | Degrees per second left and right with the stick pushed all the way. |
+| Stick Look Up Rate | 50 | Degrees per second up and down. |
+| Stick Dead Zone | 0.2 | How far the stick must move before it does anything. Stops drift. Also used for walking. |
+| Stick Curve | 2 | 1 is even; higher makes small pushes gentler. |
+| Max Look Up / Max Look Down | 50 / 50 | How far the player can look up and down, in degrees. |
+| Invert Look Up Down | off | Swaps up and down. |
+
+To give one character different settings, untick **Use Project Look Settings** on it and fill in **Look**.
+
 You can also set `Maze Game Mode` as the `GameMode Override` in World Settings, which uses the same character.
 
 ## Watch a maze being carved

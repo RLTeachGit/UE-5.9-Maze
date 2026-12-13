@@ -5,6 +5,7 @@
  */
 
 #include "Misc/AutomationTest.h"
+#include "Player/MazeInputSettings.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "Templates/SubclassOf.h"
@@ -37,6 +38,22 @@ namespace
 		}
 		return Result;
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeStickTest, "Maze.Player.StickShaping", MazeTestFlags)
+bool FMazeStickTest::RunTest(const FString&)
+{
+	FMazeLookSettings Look;
+	Look.StickDeadZone = 0.2f;
+	Look.StickCurve = 2.f;
+	TestTrue(TEXT("A small push inside the dead zone does nothing"), Look.ShapeStick(FVector2D(0.1, -0.1)).IsZero());
+	TestTrue(TEXT("A full push gives full speed"), Look.ShapeStick(FVector2D(1.0, 0.0)).Equals(FVector2D(1.0, 0.0), 1e-6));
+	// Half way between the dead zone and the edge is 0.5, and 0.5 squared is 0.25.
+	TestTrue(TEXT("A half push is gentle"), Look.ShapeStick(FVector2D(0.0, -0.6)).Equals(FVector2D(0.0, -0.25), 1e-6));
+	TestTrue(TEXT("A corner push is no faster than full"), Look.ShapeStick(FVector2D(1.0, 1.0)).Size() <= 1.0 + 1e-6);
+	Look.StickCurve = 1.f;
+	TestTrue(TEXT("Curve 1 is even"), Look.ShapeStick(FVector2D(0.6, 0.0)).Equals(FVector2D(0.5, 0.0), 1e-6));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazePerfectTest, "Maze.Algorithms.PerfectMaze", MazeTestFlags)

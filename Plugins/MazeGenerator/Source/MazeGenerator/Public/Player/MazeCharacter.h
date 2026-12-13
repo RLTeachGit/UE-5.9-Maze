@@ -8,6 +8,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Player/MazeInputSettings.h"
 #include "MazeCharacter.generated.h"
 
 class UCameraComponent;
@@ -38,13 +39,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character")
 	bool bAllowJump = true;
 
-	/** Multiplier for mouse look. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character", meta = (ClampMin = "0.01"))
-	float MouseSensitivity = 1.f;
+	/**
+	 * Take the look settings from Project Settings > Plugins > Maze Generator, so every level uses the same ones.
+	 * Untick to give this character its own in Look below.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character")
+	bool bUseProjectLookSettings = true;
 
-	/** How fast a gamepad stick turns the view, in degrees per second. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character", meta = (ClampMin = "0.0"))
-	float GamepadTurnRate = 150.f;
+	/** This character's own look settings. Only used when Use Project Look Settings is off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character", meta = (EditCondition = "!bUseProjectLookSettings"))
+	FMazeLookSettings Look;
+
+	/** The look settings in use: the project's, or this character's own. */
+	UFUNCTION(BlueprintPure, Category = "Maze Character")
+	const FMazeLookSettings& GetLookSettings() const;
+
+	/** Changes the look settings while the game is running, for example from an options menu. */
+	UFUNCTION(BlueprintCallable, Category = "Maze Character")
+	void SetLookSettings(const FMazeLookSettings& NewSettings);
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void NotifyControllerChanged() override;
@@ -59,6 +71,12 @@ private:
 	/** Builds the input actions and key mappings in code, so the plugin needs no input assets. */
 	void CreateInput();
 	void AddInputMapping();
+
+	/** Sets how far up and down this player can look. */
+	void ApplyLookLimits();
+
+	/** Turns the view by a number of degrees, keeping within the look limits. */
+	void TurnView(double YawDegrees, double PitchDegrees);
 
 	void OnForward(const FInputActionValue& Value);
 	void OnBack(const FInputActionValue& Value);

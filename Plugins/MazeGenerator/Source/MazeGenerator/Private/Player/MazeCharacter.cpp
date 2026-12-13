@@ -11,6 +11,7 @@
 #include "Components/InputComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
@@ -103,6 +104,46 @@ void AMazeCharacter::NotifyControllerChanged()
 {
 	Super::NotifyControllerChanged();
 	AddInputMapping();
+	ApplyLookLimits();
+}
+
+const FMazeLookSettings& AMazeCharacter::GetLookSettings() const
+{
+	return bUseProjectLookSettings ? GetDefault<UMazeInputSettings>()->Look : Look;
+}
+
+void AMazeCharacter::SetLookSettings(const FMazeLookSettings& NewSettings)
+{
+	Look = NewSettings;
+	bUseProjectLookSettings = false;
+	ApplyLookLimits();
+}
+
+void AMazeCharacter::ApplyLookLimits()
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController && PlayerController->PlayerCameraManager)
+	{
+		const FMazeLookSettings& Settings = GetLookSettings();
+		PlayerController->PlayerCameraManager->ViewPitchMax = FMath::Clamp(Settings.MaxLookUp, 0.f, 89.f);
+		PlayerController->PlayerCameraManager->ViewPitchMin = -FMath::Clamp(Settings.MaxLookDown, 0.f, 89.f);
+	}
+}
+
+void AMazeCharacter::TurnView(double YawDegrees, double PitchDegrees)
+{
+	AController* MyController = GetController();
+	if (!MyController)
+	{
+		return;
+	}
+	const FMazeLookSettings& Settings = GetLookSettings();
+	FRotator View = MyController->GetControlRotation();
+	View.Yaw += YawDegrees;
+	View.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + PitchDegrees,
+		-static_cast<double>(Settings.MaxLookDown), static_cast<double>(Settings.MaxLookUp));
+	View.Roll = 0.0;
+	MyController->SetControlRotation(View);
 }
 
 void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -137,24 +178,29 @@ void AMazeCharacter::OnLeft(const FInputActionValue&)    { AddMovementInput(GetA
 
 void AMazeCharacter::OnMoveStick(const FInputActionValue& Value)
 {
-	const FVector2D Stick = Value.Get<FVector2D>();
+	// The same dead zone as looking, but no curve: walking should answer evenly.
+	FMazeLookSettings Shape = GetLookSettings();
+	Shape.StickCurve = 1.f;
+	const FVector2D Stick = Shape.ShapeStick(Value.Get<FVector2D>());
 	AddMovementInput(GetActorForwardVector(), Stick.Y);
 	AddMovementInput(GetActorRightVector(), Stick.X);
 }
 
 void AMazeCharacter::OnMouseLook(const FInputActionValue& Value)
 {
-	const FVector2D Mouse = Value.Get<FVector2D>();
-	AddControllerYawInput(Mouse.X * MouseSensitivity);
-	AddControllerPitchInput(-Mouse.Y * MouseSensitivity);   // Moving the mouse up looks up.
+	const FMazeLookSettings& Settings = GetLookSettings();
+	const FVector2D Mouse = Value.Get<FVector2D>() * Settings.MouseSensitivity;
+	AddControllerYawInput(Mouse.X);
+	AddControllerPitchInput(Settings.bInvertLookUpDown ? Mouse.Y : -Mouse.Y);   // Moving the mouse up looks up.
 }
 
 void AMazeCharacter::OnLookStick(const FInputActionValue& Value)
 {
-	const FVector2D Stick = Value.Get<FVector2D>();
-	const float Degrees = GamepadTurnRate * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
-	AddControllerYawInput(Stick.X * Degrees);
-	AddControllerPitchInput(-Stick.Y * Degrees);
+	const FMazeLookSettings& Settings = GetLookSettings();
+	const FVector2D Stick = Settings.ShapeStick(Value.Get<FVector2D>());
+	const double Seconds = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.0;
+	const double Pitch = Stick.Y * Settings.StickLookUpRate * Seconds;
+	TurnView(Stick.X * Settings.StickTurnRate * Seconds, Settings.bInvertLookUpDown ? -Pitch : Pitch);
 }
 
 void AMazeCharacter::OnJumpPressed(const FInputActionValue&)
