@@ -1,0 +1,435 @@
+"""Builds "Level Building Guide.pdf" in this folder.
+
+Run:  python3 Documentation/build_guide.py
+Needs: pip install reportlab pillow
+
+Pictures come from Documentation/images. Any that are missing are left out, so the guide
+still builds; add the picture and run this again to include it.
+"""
+import csv
+import os
+
+from PIL import Image as PILImage
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (Flowable, Image, KeepTogether, ListFlowable, ListItem, PageBreak,
+                                Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(HERE)
+IMAGES = os.path.join(HERE, "images")
+OUTPUT = os.path.join(HERE, "Level Building Guide.pdf")
+
+# Colours for each symbol, close to the ones in the spreadsheet.
+WALL = colors.HexColor("#3c3c3c")
+SYMBOL_COLOURS = {
+    "#": WALL, "D": colors.HexColor("#8b5a2b"), "W": colors.HexColor("#9dc3e6"),
+    "S": colors.HexColor("#4caf50"), "X": colors.HexColor("#e53935"),
+    "P": colors.HexColor("#ffee58"), "E": colors.HexColor("#f6b73c"), "T": colors.HexColor("#4fa8ff"),
+}
+LIGHT_TEXT = {"#", "D", "S", "X"}
+
+styles = getSampleStyleSheet()
+BODY = ParagraphStyle("Body", parent=styles["BodyText"], fontSize=10.5, leading=15, spaceAfter=6)
+SMALL = ParagraphStyle("Small", parent=BODY, fontSize=9, leading=12, textColor=colors.HexColor("#555555"))
+CAPTION = ParagraphStyle("Caption", parent=SMALL, alignment=TA_CENTER, spaceBefore=4, spaceAfter=10)
+H1 = ParagraphStyle("H1", parent=styles["Heading1"], fontSize=20, leading=24, spaceBefore=0, spaceAfter=10,
+                    textColor=colors.HexColor("#1f3a5f"))
+H2 = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=14, leading=18, spaceBefore=12, spaceAfter=6,
+                    textColor=colors.HexColor("#1f3a5f"))
+TITLE = ParagraphStyle("Title", parent=styles["Title"], fontSize=30, leading=36, textColor=colors.HexColor("#1f3a5f"))
+CELL = ParagraphStyle("Cell", parent=BODY, fontSize=9.5, leading=12.5, spaceAfter=0)
+CELL_BOLD = ParagraphStyle("CellBold", parent=CELL, fontName="Helvetica-Bold")
+TIP = ParagraphStyle("Tip", parent=BODY, backColor=colors.HexColor("#eef4fb"), borderPadding=(6, 8, 6, 8),
+                     leftIndent=8, rightIndent=8, spaceBefore=8, spaceAfter=12)
+
+
+def p(text, style=BODY):
+    return Paragraph(text, style)
+
+
+def steps(items):
+    """A numbered list."""
+    return ListFlowable([ListItem(p(text), leftIndent=18) for text in items], bulletType="1", leftIndent=18,
+                        bulletFontSize=10.5)
+
+
+def bullets(items):
+    return ListFlowable([ListItem(p(text), leftIndent=14) for text in items], bulletType="bullet", leftIndent=14,
+                        bulletFontSize=8)
+
+
+def table(rows, widths, header=True):
+    data = []
+    for index, row in enumerate(rows):
+        style = CELL_BOLD if header and index == 0 else CELL
+        data.append([cell if isinstance(cell, Flowable) else Paragraph(str(cell), style) for cell in row])
+    result = Table(data, colWidths=widths, repeatRows=1 if header else 0)
+    commands = [
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#c8c8c8")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]
+    if header:
+        commands.append(("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#dfe8f3")))
+    result.setStyle(TableStyle(commands))
+    return result
+
+
+class Swatch(Flowable):
+    """One spreadsheet cell, drawn the way it looks in the workbook."""
+
+    def __init__(self, symbol, size=6 * mm):
+        super().__init__()
+        self.symbol = symbol
+        self.width = self.height = size
+
+    def draw(self):
+        draw_cell(self.canv, 0, 0, self.width, self.symbol, border=True)
+
+
+def draw_cell(canvas, x, y, size, symbol, border=False):
+    key = symbol[:1].upper()
+    fill = SYMBOL_COLOURS.get(key)
+    if fill is not None:
+        canvas.setFillColor(fill)
+        canvas.rect(x, y, size, size, stroke=0, fill=1)
+    if border:
+        canvas.setStrokeColor(colors.HexColor("#9a9a9a"))
+        canvas.setLineWidth(0.5)
+        canvas.rect(x, y, size, size, stroke=1, fill=0)
+    if symbol in (".", ":"):
+        canvas.setFillColor(colors.HexColor("#8a8a8a"))
+        canvas.circle(x + size / 2, y + size / 2, size * 0.06, stroke=0, fill=1)
+        if symbol == ":":
+            canvas.circle(x + size / 2, y + size * 0.72, size * 0.06, stroke=0, fill=1)
+    elif symbol and symbol != "#":
+        canvas.setFillColor(colors.white if key in LIGHT_TEXT else colors.black)
+        font = size * (0.55 if len(symbol) == 1 else 0.42)
+        canvas.setFont("Helvetica-Bold", font)
+        canvas.drawCentredString(x + size / 2, y + size / 2 - font * 0.35, symbol)
+
+
+class PlanDiagram(Flowable):
+    """A floor plan drawn from one of the project's own .csv files."""
+
+    def __init__(self, csv_path, max_width, max_height=95 * mm):
+        super().__init__()
+        with open(csv_path, encoding="utf-8-sig") as handle:
+            rows = [[cell.strip() for cell in row] for row in csv.reader(handle)]
+        rows = [row for row in rows if any(row)]
+        self.rows = rows
+        columns = max(len(row) for row in rows)
+        self.cell = min(max_width / columns, max_height / len(rows))
+        self.width = columns * self.cell
+        self.height = len(rows) * self.cell
+        self.hAlign = "CENTER"
+
+    def draw(self):
+        for line, row in enumerate(self.rows):
+            for column, symbol in enumerate(row):
+                if symbol:
+                    draw_cell(self.canv, column * self.cell, self.height - (line + 1) * self.cell, self.cell, symbol)
+
+
+class HandBuiltDiagram(Flowable):
+    """A sketch of a level built by hand, with markers on it."""
+
+    def __init__(self, width=150 * mm, height=70 * mm):
+        super().__init__()
+        self.width, self.height = width, height
+        self.hAlign = "CENTER"
+
+    def marker(self, x, y, symbol):
+        c = self.canv
+        c.setFillColor(SYMBOL_COLOURS[symbol[:1]])
+        c.setStrokeColor(colors.HexColor("#333333"))
+        c.setLineWidth(0.8)
+        c.circle(x, y, 4.2 * mm, stroke=1, fill=1)
+        c.setFillColor(colors.white if symbol[:1] in LIGHT_TEXT else colors.black)
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawCentredString(x, y - 3, symbol)
+
+    def draw(self):
+        c = self.canv
+        w, h = self.width, self.height
+        # Any shape of level: this one is an L-shaped room and a round tower, joined by a bridge.
+        c.setFillColor(colors.HexColor("#ece7df"))
+        c.setStrokeColor(WALL)
+        c.setLineWidth(3)
+        path = c.beginPath()
+        points = [(0.03, 0.10), (0.48, 0.10), (0.48, 0.42), (0.30, 0.42), (0.30, 0.92), (0.03, 0.92)]
+        path.moveTo(points[0][0] * w, points[0][1] * h)
+        for px, py in points[1:]:
+            path.lineTo(px * w, py * h)
+        path.close()
+        c.drawPath(path, stroke=1, fill=1)
+        c.circle(0.80 * w, 0.52 * h, 0.36 * h, stroke=1, fill=1)
+        c.setLineWidth(0)
+        c.rect(0.47 * w, 0.20 * h, 0.14 * w, 0.14 * h, stroke=0, fill=1)   # the bridge
+        c.setLineWidth(3)
+        c.line(0.48 * w, 0.20 * h, 0.615 * w, 0.20 * h)
+        c.line(0.48 * w, 0.34 * h, 0.60 * w, 0.34 * h)
+
+        self.marker(0.10 * w, 0.80 * h, "S")
+        self.marker(0.22 * w, 0.58 * h, "P1")
+        self.marker(0.12 * w, 0.26 * h, "P2")
+        self.marker(0.36 * w, 0.26 * h, "E1")
+        self.marker(0.74 * w, 0.66 * h, "E2")
+        self.marker(0.88 * w, 0.40 * h, "T2")
+        self.marker(0.80 * w, 0.30 * h, "X")
+
+        # The Level Setup actor.
+        c.setFillColor(colors.HexColor("#1f3a5f"))
+        c.roundRect(0.36 * w, 0.70 * h, 0.24 * w, 0.20 * h, 4, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawCentredString(0.48 * w, 0.815 * h, "Level Setup")
+        c.setFont("Helvetica", 7.5)
+        c.drawCentredString(0.48 * w, 0.745 * h, "P1 = Coin, E1 = Guard ...")
+
+
+def picture(name, max_width, max_height, caption=None):
+    """A picture from the images folder, or nothing if it is not there."""
+    path = os.path.join(IMAGES, name)
+    if not os.path.exists(path):
+        return []
+    with PILImage.open(path) as image:
+        width, height = image.size
+    scale = min(max_width / width, max_height / height)
+    result = Image(path, width=width * scale, height=height * scale)
+    result.hAlign = "CENTER"
+    return [result] + ([p(caption, CAPTION)] if caption else [])
+
+
+def symbol_table(width):
+    rows = [["", "Type this", "It means", "Notes"]]
+    for symbol, typed, meaning, notes in [
+        ("#", "#", "Wall", "One cell in the plan. Built 25 cm thick."),
+        (".", ".", "Floor", "Room floor."),
+        (":", ":", "Corridor floor", "Works like floor. Optional."),
+        ("D", "D", "Doorway", "Replaces a # in a straight wall, with floor on both sides."),
+        ("W", "W", "Window", "Replaces a # in a straight wall. You can see through it but not climb through."),
+        ("S", "S", "Player start", "Exactly one in each level."),
+        ("X", "X", "Goal", "At most one in each level."),
+        ("P1", "P1, P2, ...", "Pickup", "The number picks the entry in Pickup Classes. Use the same number as often as you like."),
+        ("E1", "E1, E2, ...", "Enemy", "The number picks the entry in Enemy Classes. Always give a number: E on its own means the goal."),
+        ("T2", "T1, T2, ...", "Teleporter", "T2 takes the player to level 2 and puts them on its S."),
+        ("", "(empty)", "Nothing", "Leave the cell truly empty, with no spaces."),
+    ]:
+        rows.append([Swatch(symbol), typed, meaning, notes])
+    return table(rows, [11 * mm, 26 * mm, 30 * mm, width - 67 * mm])
+
+
+def build():
+    page_width, page_height = A4
+    margin = 20 * mm
+    width = page_width - 2 * margin
+    story = []
+
+    # ------------------------------------------------------------------ Cover
+    story += [Spacer(1, 30 * mm), p("Level Building Guide", TITLE),
+              p("Maze Generator plugin for Unreal Engine 5.9", ParagraphStyle("Sub", parent=BODY, alignment=TA_CENTER, fontSize=13)),
+              Spacer(1, 10 * mm)]
+    story.append(PlanDiagram(os.path.join(PROJECT, "Content", "Levels", "level_1.csv"), width * 0.9, 80 * mm))
+    story += [Spacer(1, 10 * mm),
+              p("There are two ways to make a level, and both use the same letters.", ParagraphStyle("C", parent=BODY, alignment=TA_CENTER)),
+              Spacer(1, 4 * mm),
+              table([["Part 1", "Draw it in Excel", "Type one letter in each cell and Unreal builds the walls, floors, doors and windows for you."],
+                     ["Part 2", "Build it yourself", "Make the level by hand in Unreal, then drop markers on the floor for the start, goal, pickups, enemies and teleporters."],
+                     ["Part 3", "Quick reference", "Every letter and setting on one page."]],
+                    [20 * mm, 38 * mm, width - 58 * mm], header=False),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Part 1
+    story += [p("Part 1: Draw a level in Excel", H1),
+              p("A floor plan is a grid of cells. Each cell is one tile of the level, one metre across. "
+                "You type a letter or symbol in each cell to say what is there."),
+              p("The project comes with a workbook, <b>Content/Levels/All Levels.xlsx</b>. It has one tab for each level "
+                "and a README tab with the rules and a table that checks your plans as you type.")]
+    story += picture("excel_level_4.png", width, 88 * mm,
+                     "The level 4 tab. The colours are added by the workbook to make the plan easy to read; only the letters matter.")
+    story += [p("The letters", H2), symbol_table(width),
+              p("Letters can be capitals or lower case.", SMALL), PageBreak()]
+
+    story += [p("Rules for a plan that works", H2),
+              bullets([
+                  "Every area of floor is closed in by <b>#</b> cells, including the corners.",
+                  "A <b>D</b> or <b>W</b> sits in a straight piece of wall, never on a corner.",
+                  "<b>S</b>, <b>X</b>, <b>P</b>, <b>E</b> and <b>T</b> go where floor would be. You do not need a dot as well.",
+                  "Every room can be reached from <b>S</b> through doorways.",
+                  "Titles and notes are fine on the sheet if at least one empty row or column separates them from the plan.",
+                  "No merged cells and no formulas inside the plan.",
+              ]),
+              p("Step 1: draw the plan", H2),
+              steps([
+                  "Open <b>All Levels.xlsx</b> and choose a level tab, or copy one to start a new level "
+                  "(right-click the tab, <b>Move or Copy</b>, tick <b>Create a copy</b>) and rename it, for example <i>level 5</i>.",
+                  "Draw the walls with <b>#</b>, then fill the rooms with <b>.</b>",
+                  "Swap some wall cells for <b>D</b> (doorways) and <b>W</b> (windows).",
+                  "Add one <b>S</b>, and the pickups, enemies and teleporters you want.",
+                  "Look at the <b>Live checks</b> table on the README tab. It counts the S and X cells so you can see a mistake straight away.",
+              ]),
+              p("Step 2: save it as CSV", H2),
+              steps([
+                  "Click the tab of the level you want to save. CSV saves only the tab you are on.",
+                  "Choose <b>File &gt; Save As</b> and pick <b>CSV UTF-8 (Comma delimited) (.csv)</b>.",
+                  "Name it after the level, ending in its number: <b>level_1.csv</b>, <b>level_2.csv</b>, ...",
+                  "Save it in the project's <b>Content/Levels</b> folder. If Excel warns about losing features, choose to keep the CSV format.",
+                  "Repeat for each level tab. Keep the .xlsx as your master copy.",
+              ]),
+              p("The number on the end of the name matters: it is how a teleporter finds the level. "
+                "<b>T2</b> looks for the plan called <b>level_2</b> in the same folder.", TIP),
+              p("Step 3: bring it into Unreal", H2),
+              steps([
+                  "In Unreal, open the <b>Content Browser</b> and go to the <b>Levels</b> folder.",
+                  "Drag the .csv file from Finder (or Explorer) <b>onto the Content Browser panel</b>. "
+                  "It becomes a blue <b>Room Floor Plan</b> asset with the same name. "
+                  "Copying the file into the folder outside Unreal is not enough.",
+                  "Drag the Room Floor Plan asset from the Content Browser <b>into the level</b>. A <b>Room Level</b> appears, built from your plan.",
+                  "Press <b>F</b> to frame it. Yellow discs show pickups, orange posts show enemies and blue discs show teleporters. These are only seen in the editor.",
+              ]),
+              p("If there is a mistake in the plan, the import stops and tells you the cell, for example "
+                "<i>Cell H7: 'Q' is not a floor plan symbol</i>. Fix that cell, save the CSV and drag it in again.", TIP)]
+    story += picture("unreal_level_top.jpg", width, 80 * mm,
+                     "level_1 built in Unreal, seen from above with the roof off. It is the same way up as the sheet. "
+                     "The green and red beacons are the start and the goal; the small discs and posts are pickups, enemies and the teleporter.")
+    story += picture("unreal_level_angle.jpg", width * 0.8, 70 * mm, "The same level from the side. Each W is a window and each D is a doorway.")
+
+    story += [p("Step 4: say what the pickups and enemies are", H2),
+              p("Select the Room Level in the level and look at the <b>Details</b> panel, under <b>Rooms</b>."),
+              table([["Setting", "What to put in it"],
+                     ["Pickup Classes", "Add an entry for each kind of pickup. Entry 0 is used for every P1, entry 1 for every P2, and so on. For example entry 0 = BP_Coin."],
+                     ["Enemy Classes", "The same for enemies: entry 0 is E1, entry 1 is E2."],
+                     ["Door Class", "Optional. An actor to put in every doorway, such as your own door Blueprint."],
+                     ["Roof", "Tick it to put a roof on. Leave it off while you are building so you can see in."]],
+                    [38 * mm, width - 38 * mm]),
+              Spacer(1, 4 * mm),
+              p("Press <b>Play</b>. You start on the <b>S</b> cell as a walking character, with a map of the level in the corner."),
+              *picture("unreal_level_close.jpg", width * 0.8, 62 * mm,
+                       "Inside the hall of level_1 in the editor. Orange posts mark enemies, and the blue disc at the far end is the T2 teleporter. "
+                       "In the game these are replaced by your own pickups and enemies."),
+              p("Step 5: link levels with teleporters", H2),
+              steps([
+                  "Import all your plans into the same Content Browser folder: <b>level_1</b>, <b>level_2</b>, <b>level_3</b>, ...",
+                  "Put a <b>T2</b> in level 1 where the way on should be, a <b>T3</b> in level 2, and so on. Add a <b>T1</b> in level 2 if you want a way back.",
+                  "Drag only <b>level_1</b> into your Unreal level. Walking onto a blue pad builds the next plan in the same place and puts you on its <b>S</b>.",
+              ]),
+              p("All the plans are built by the same Room Level, so they share its Pickup Classes and Enemy Classes. "
+                "P1 is the same kind of pickup in every level.", TIP),
+              p("Changing a plan later", H2),
+              p("Edit the tab in Excel and save the CSV again over the old one. Unreal notices and re-imports the plan, "
+                "and every level that uses it rebuilds. If nothing happens, right-click the Room Floor Plan asset and choose <b>Reimport</b>."),
+              KeepTogether([p("If something goes wrong", H2),
+              table([["What you see", "What to do"],
+                     ["A DataTable Options window when you drag the CSV in", "Unreal did not recognise the file as a floor plan. Press Cancel and check the plan has walls, floor and only the letters in the table."],
+                     ["A message naming a cell", "That cell has something that is not a floor plan letter. Fix it, save, and drag the CSV in again."],
+                     ["Nothing appears on a P or E cell in the game", "There is no entry for that number in Pickup Classes or Enemy Classes. The Output Log says which."],
+                     ["A teleporter does nothing", "There is no plan with that number in the same folder. Check the name ends in the number, for example level_2."],
+                     ["The level looks different from the sheet", "The top row of the sheet is the far side of the level. Use the map in the corner of the screen: it is the same way up as the sheet."]],
+                    [62 * mm, width - 62 * mm])]),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Part 2
+    story += [p("Part 2: Build your own level", H1),
+              p("You do not have to use a floor plan. Build the level any way you like in Unreal: your own meshes, "
+                "a landscape, several floors, anything. Then use <b>Level Markers</b> to add the same things the letters add: "
+                "the start, the goal, pickups, enemies and teleporters."),
+              HandBuiltDiagram(width * 0.7, 50 * mm),
+              p("A level built by hand. Each circle is a Level Marker placed on the floor; one Level Setup says what P1, E1 and the rest are.", CAPTION)]
+    story += picture("unreal_markers.jpg", width * 0.85, 78 * mm,
+                     "Level Markers in a level made from plain boxes in the Unreal editor. Each marker shows its letters above it.")
+    story += [p("The two actors", H2),
+              table([["Actor", "How many", "What it is for"],
+                     ["Level Marker", "One for each thing", "Stands for one letter. Put it on the floor where the thing should be and choose its Kind and Number."],
+                     ["Level Setup", "One in the level", "Holds the Pickup Classes and Enemy Classes lists, the same as on a Room Level."]],
+                    [32 * mm, 34 * mm, width - 66 * mm]),
+              p("Both are in the <b>Place Actors</b> panel. Open it from <b>Window &gt; Place Actors</b> and type <i>Level</i> in its search box.", SMALL),
+              p("Step 1: build the level", H2),
+              p("Make the floors and walls however you like. Make sure there is a floor with collision wherever the player, pickups and enemies will be."),
+              p("Step 2: add a Level Setup", H2),
+              steps([
+                  "Drag a <b>Level Setup</b> into the level. It can go anywhere; it is not seen in the game.",
+                  "In its Details panel, add entries to <b>Pickup Classes</b> (entry 0 is P1, entry 1 is P2, ...).",
+                  "Do the same for <b>Enemy Classes</b> (entry 0 is E1, entry 1 is E2, ...).",
+              ]),
+              p("Step 3: place the markers", H2),
+              steps([
+                  "Drag a <b>Level Marker</b> into the level and put it on the floor. Press <b>End</b> to drop it onto the floor below.",
+                  "In its Details panel set <b>Kind</b> and, for pickups, enemies and teleporters, <b>Number</b>.",
+                  "The marker shows its letters above it (S, X, P1, E2, T3) in the same colours as the spreadsheet.",
+                  "To make more, hold <b>Alt</b> and drag a marker to copy it.",
+              ]),
+              table([["Kind", "Letters", "What happens when the game starts"],
+                     ["Start", "S", "The player is put here, facing the way the marker's arrow faces, as a walking character. Use one."],
+                     ["End", "X", "The goal. Walking onto it fires the Goal Reached event (see below)."],
+                     ["Pickup", "P1, P2, ...", "The pickup from Pickup Classes appears on the marker."],
+                     ["Enemy", "E1, E2, ...", "The enemy from Enemy Classes appears just above the marker, facing the marker's way."],
+                     ["Teleporter", "T1, T2, ...", "A blue pad appears. Walking onto it opens the map with that number."]],
+                    [26 * mm, 26 * mm, width - 52 * mm]),
+              Spacer(1, 3 * mm),
+              p("For a one-off, set the marker's own <b>Actor Class</b>. It is used in place of the list on the Level Setup.", TIP),
+              p("Step 4: link your maps with teleporters", H2),
+              steps([
+                  "Save each level as its own map, with a name that ends in the level number: <b>Level_1</b>, <b>Level_2</b>, <b>Level_3</b>.",
+                  "In Level_1, place a Level Marker with Kind <b>Teleporter</b> and Number <b>2</b>.",
+                  "Give Level_2 its own <b>Start</b> marker. When the player walks onto the pad in Level_1, Level_2 opens and they begin on its S.",
+              ]),
+              p("If your maps have other names, set <b>Teleport Level Prefix</b> on the Level Setup. With the prefix <i>Castle</i>, T2 opens the map called <i>Castle2</i>.", SMALL),
+              p("Step 5: do something at the goal", H2),
+              p("Nothing happens by itself when the player reaches X, so you decide. Make a Blueprint child of <b>Level Setup</b>, use it in your level, "
+                "and add the <b>Goal Reached</b> event. From there you can show a message, open the next map or end the game. "
+                "<b>Pickup Spawned</b> and <b>Enemy Spawned</b> events fire for each thing made, if you want to set them up."),
+              p("Good to know", H2),
+              bullets([
+                  "If you forget the Level Setup, one with default settings is made when the game starts. The start, goal and teleporters still work; pickups and enemies then need the marker's own Actor Class.",
+                  "The start and goal markers are seen in the game. Untick <b>Show Start And Goal In Game</b> on a marker to hide it. The other markers are only ever seen in the editor.",
+                  "The map in the corner of the screen needs a floor plan or a maze, so it is not shown in a level built by hand.",
+                  "You can mix the two ways: put Level Markers in a level that also has a Room Level. Keep to one S.",
+              ]),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Part 3
+    story += [p("Part 3: Quick reference", H1),
+              p("The letters", H2), symbol_table(width),
+              p("Room Level settings (floor plan levels)", H2),
+              table([["Setting", "Default", "What it does"],
+                     ["Floor Plan", "none", "The Room Floor Plan asset to build."],
+                     ["Pickup Classes / Enemy Classes", "empty", "What P1, P2, ... and E1, E2, ... are. Entry 0 is number 1."],
+                     ["Teleport Floor Plans", "empty", "Where T1, T2, ... go, if you do not want to go by name. Needed for a packaged game."],
+                     ["Door Class", "none", "An actor to put in every doorway."],
+                     ["Roof", "off", "Adds a roof, with lights under it."],
+                     ["Wall Thickness", "25", "How thick the walls are built. 100 fills the whole cell."],
+                     ["Wall Height / Door Height", "300 / 220", "In Unreal units (centimetres)."],
+                     ["Window Bottom / Window Top", "100 / 220", "The height of the opening in a window."],
+                     ["Use Maze Character", "on", "Gives the player a walking character on the S cell."],
+                     ["Show Map", "on", "Puts a map of the level in the corner of the screen."]],
+                    [58 * mm, 22 * mm, width - 80 * mm]),
+              KeepTogether([p("Level Setup settings (levels you build yourself)", H2),
+              table([["Setting", "Default", "What it does"],
+                     ["Pickup Classes / Enemy Classes", "empty", "What P1, P2, ... and E1, E2, ... markers are. Entry 0 is number 1."],
+                     ["Teleport Level Prefix", "empty", "The start of the name of the map a T marker opens. Empty uses this map's name without its number."],
+                     ["Move Player To Start", "on", "Puts the player on the S marker when the game starts."],
+                     ["Use Maze Character", "on", "Gives the player a walking character if they are not one already."],
+                     ["Player Character Class", "Maze Character", "Your own character Blueprint, if you have one."]],
+                    [58 * mm, 28 * mm, width - 86 * mm])]),
+              Spacer(1, 3 * mm),
+              p("More detail on every setting and Blueprint node is in <b>Plugins/MazeGenerator/README.md</b>.", SMALL)]
+
+    def footer(canvas, document):
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.HexColor("#777777"))
+        canvas.drawString(margin, 11 * mm, "Level Building Guide")
+        canvas.drawRightString(page_width - margin, 11 * mm, "Page %d" % document.page)
+
+    document = SimpleDocTemplate(OUTPUT, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=18 * mm,
+                                 bottomMargin=18 * mm, title="Level Building Guide", author="Maze Generator plugin")
+    document.build(story, onFirstPage=lambda c, d: None, onLaterPages=footer)
+    print("Wrote", OUTPUT)
+
+
+if __name__ == "__main__":
+    build()
