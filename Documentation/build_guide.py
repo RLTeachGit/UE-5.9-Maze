@@ -38,6 +38,8 @@ SMALL = ParagraphStyle("Small", parent=BODY, fontSize=9, leading=12, textColor=c
 CAPTION = ParagraphStyle("Caption", parent=SMALL, alignment=TA_CENTER, spaceBefore=4, spaceAfter=10)
 H1 = ParagraphStyle("H1", parent=styles["Heading1"], fontSize=20, leading=24, spaceBefore=0, spaceAfter=10,
                     textColor=colors.HexColor("#1f3a5f"))
+H3 = ParagraphStyle("H3", parent=styles["Heading3"], fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=3,
+                    textColor=colors.HexColor("#1f3a5f"), keepWithNext=True)
 H2 = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=14, leading=18, spaceBefore=12, spaceAfter=6,
                     textColor=colors.HexColor("#1f3a5f"))
 TITLE = ParagraphStyle("Title", parent=styles["Title"], fontSize=30, leading=36, textColor=colors.HexColor("#1f3a5f"))
@@ -338,9 +340,9 @@ def build():
               p("You do not have to use a floor plan. Build the level any way you like in Unreal: your own meshes, "
                 "a landscape, several floors, anything. Then use <b>Level Markers</b> to add the same things the letters add: "
                 "the start, the goal, pickups, enemies and teleporters."),
-              HandBuiltDiagram(width * 0.7, 50 * mm),
+              HandBuiltDiagram(width * 0.6, 42 * mm),
               p("A level built by hand. Each circle is a Level Marker placed on the floor; one Level Setup says what P1, E1 and the rest are.", CAPTION)]
-    story += picture("unreal_markers.jpg", width * 0.85, 78 * mm,
+    story += picture("unreal_markers.jpg", width * 0.85, 56 * mm,
                      "Level Markers in a level made from plain boxes in the Unreal editor. Each marker shows its letters above it.")
     story += [p("The two actors", H2),
               table([["Actor", "How many", "What it is for"],
@@ -356,13 +358,50 @@ def build():
                   "In its Details panel, add entries to <b>Pickup Classes</b> (entry 0 is P1, entry 1 is P2, ...).",
                   "Do the same for <b>Enemy Classes</b> (entry 0 is E1, entry 1 is E2, ...).",
               ]),
-              p("Step 3: place the markers", H2),
+              p("Step 3: place the markers, one at a time", H2),
+              p("Every marker is placed the same way. Start with the player's start so you can test straight away."),
+              p("The start (S)", H3),
               steps([
-                  "Drag a <b>Level Marker</b> into the level and put it on the floor. Press <b>End</b> to drop it onto the floor below.",
-                  "In its Details panel set <b>Kind</b> and, for pickups, enemies and teleporters, <b>Number</b>.",
-                  "The marker shows its letters above it (S, X, P1, E2, T3) in the same colours as the spreadsheet.",
-                  "To make more, hold <b>Alt</b> and drag a marker to copy it.",
+                  "Open the <b>Place Actors</b> panel (<b>Window &gt; Place Actors</b>) and type <i>Level Marker</i> in its search box.",
+                  "Drag <b>Level Marker</b> from the panel into the viewport and let go over the floor where the player should begin.",
+                  "With the marker still selected, press <b>End</b>. It drops straight down onto the floor below it.",
+                  "In the <b>Details</b> panel find the <b>Level Marker</b> section and set <b>Kind</b> to <b>Start</b>. "
+                  "The marker turns green and shows <b>S</b> above it.",
+                  "Press <b>E</b> for the rotate tool and turn the marker until its arrow points the way the player should face.",
+                  "Press <b>Play</b>. You should begin on the marker. Press <b>Esc</b> to stop.",
               ]),
+              p("A pickup (P1)", H3),
+              steps([
+                  "Drag another <b>Level Marker</b> onto the floor and press <b>End</b>.",
+                  "A new marker is already a pickup with Number 1, so it shows <b>P1</b>. Leave <b>Kind</b> as <b>Pickup</b>.",
+                  "For a different kind of pickup, change <b>Number</b> to 2. It shows <b>P2</b> and uses entry 1 of Pickup Classes.",
+                  "To make more of the same, hold <b>Alt</b> and drag the marker with the move tool (<b>W</b>). A copy is left behind each time.",
+              ]),
+              p("An enemy (E1)", H3),
+              steps([
+                  "Place a marker and press <b>End</b>, then set <b>Kind</b> to <b>Enemy</b>. It turns orange and shows <b>E1</b>.",
+                  "Set <b>Number</b> to choose which entry of Enemy Classes to use (1 is entry 0).",
+                  "Turn the marker so its arrow points the way the enemy should face.",
+              ]),
+              p("A teleporter (T2)", H3),
+              steps([
+                  "Place a marker where the way out of the level should be and set <b>Kind</b> to <b>Teleporter</b>. It turns blue.",
+                  "Set <b>Number</b> to the level it leads to. Number 2 shows <b>T2</b> and opens the map whose name ends in 2 (see Step 4).",
+              ]),
+              p("The goal (X)", H3),
+              steps([
+                  "Place a marker and set <b>Kind</b> to <b>End</b>. It turns red and shows <b>X</b>. The Number is not used.",
+                  "Leave room around it: the player reaches the goal by walking onto the marker.",
+              ]),
+              p("Check your work", H3),
+              bullets([
+                  "Every marker shows its letters above it, in the same colours as the spreadsheet, and the letters turn to face you.",
+                  "The <b>Outliner</b> lists every Level Marker. Click one there and press <b>F</b> to fly to it.",
+                  "There is exactly one <b>S</b>. If there are several, the player starts on the first one found.",
+                  "Press <b>Play</b>: pickups and enemies appear on their markers and a blue pad appears on each teleporter.",
+              ]),
+              p("If a pickup or enemy does not appear, its Number has no entry in the list on the Level Setup. "
+                "The <b>Output Log</b> says which marker.", TIP),
               table([["Kind", "Letters", "What happens when the game starts"],
                      ["Start", "S", "The player is put here, facing the way the marker's arrow faces, as a walking character. Use one."],
                      ["End", "X", "The goal. Walking onto it fires the Goal Reached event (see below)."],
