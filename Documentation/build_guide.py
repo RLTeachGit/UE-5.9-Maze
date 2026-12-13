@@ -242,7 +242,8 @@ def build():
               Spacer(1, 4 * mm),
               table([["Part 1", "Draw it in Excel", "Type one letter in each cell and Unreal builds the walls, floors, doors and windows for you."],
                      ["Part 2", "Build it yourself", "Make the level by hand in Unreal, then drop markers on the floor for the start, goal, pickups, enemies and teleporters."],
-                     ["Part 3", "Quick reference", "Every letter and setting on one page."]],
+                     ["Controls", "Look settings", "The controls, and how to change how fast the mouse and joystick look around."],
+                     ["Part 3", "Quick reference", "Every letter and setting."]],
                     [20 * mm, 38 * mm, width - 58 * mm], header=False),
               PageBreak()]
 
@@ -429,6 +430,45 @@ def build():
                   "The map in the corner of the screen needs a floor plan or a maze, so it is not shown in a level built by hand.",
                   "You can mix the two ways: put Level Markers in a level that also has a Room Level. Keep to one S.",
               ]),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Controls
+    story += [p("Controls and look settings", H1),
+              p("Both kinds of level use the same walking character, and its controls need no setup."),
+              table([["To do this", "Keyboard and mouse", "Gamepad or joystick"],
+                     ["Walk", "W A S D or the arrow keys", "Left stick"],
+                     ["Look around", "Move the mouse", "Right stick"],
+                     ["Jump", "Space", "Bottom face button"]],
+                    [32 * mm, (width - 32 * mm) / 2, (width - 32 * mm) / 2]),
+              p("Changing how the view moves", H2),
+              p("If looking around feels too fast, too slow or too twitchy, change it once for the whole project. "
+                "You do not need a Blueprint, and every level uses the same settings."),
+              steps([
+                  "In Unreal choose <b>Edit &gt; Project Settings</b>.",
+                  "In the list on the left, scroll down to <b>Plugins</b> and click <b>Maze Generator</b>.",
+                  "Change a setting in the <b>Look</b> section. It is saved straight away.",
+                  "Press <b>Play</b> to try it. Change one setting at a time so you can tell what it did.",
+              ]),
+              table([["Setting", "Default", "What it does"],
+                     ["Mouse Sensitivity", "0.5", "How fast the mouse turns the view. Lower is slower."],
+                     ["Stick Turn Rate", "90", "How fast the stick turns left and right when pushed all the way, in degrees per second. 90 is a quarter turn each second."],
+                     ["Stick Look Up Rate", "50", "The same for looking up and down."],
+                     ["Stick Dead Zone", "0.2", "How far the stick must be pushed before anything happens, from 0 to 1. Also used for walking."],
+                     ["Stick Curve", "2", "1 makes the stick answer evenly. Higher numbers make small pushes gentler, for finer aiming. A full push is always full speed."],
+                     ["Max Look Up / Max Look Down", "50 / 50", "How far the player can look up and down, in degrees. 90 is straight up or down."],
+                     ["Invert Look Up Down", "off", "Swaps up and down, for the mouse and the stick."]],
+                    [52 * mm, 20 * mm, width - 72 * mm]),
+              p("If something feels wrong", H2),
+              table([["What you see", "What to change"],
+                     ["The view moves by itself with the stick at rest", "Raise Stick Dead Zone a little, for example to 0.3."],
+                     ["The stick is too fast or too slow", "Lower or raise Stick Turn Rate and Stick Look Up Rate."],
+                     ["Small movements are hard to control", "Raise Stick Curve to 3."],
+                     ["The player can look too far up or down, or not far enough", "Change Max Look Up and Max Look Down."],
+                     ["Up and down are the wrong way round", "Tick Invert Look Up Down."]],
+                    [70 * mm, width - 70 * mm]),
+              Spacer(1, 3 * mm),
+              p("To give one character different settings from the rest, untick <b>Use Project Look Settings</b> on that character "
+                "and fill in its own <b>Look</b> settings.", TIP),
               PageBreak()]
 
     # ----------------------------------------------------------------- Part 3
