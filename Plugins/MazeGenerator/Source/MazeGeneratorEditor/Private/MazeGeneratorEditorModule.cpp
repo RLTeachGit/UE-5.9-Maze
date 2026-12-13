@@ -1,8 +1,8 @@
 #include "Modules/ModuleManager.h"
 #include "MazeLevelBaker.h"
-#include "MazeActor.h"
-#include "MazeGrid.h"
-#include "MazeLibrary.h"
+#include "Maze/MazeActor.h"
+#include "Maze/MazeGrid.h"
+#include "Maze/MazeLibrary.h"
 
 #include "Editor.h"
 #include "FileHelpers.h"

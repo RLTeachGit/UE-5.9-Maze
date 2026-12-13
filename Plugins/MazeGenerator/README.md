@@ -84,6 +84,66 @@ Call **Play Generation** on the Maze actor (for example from a key press in the 
 4. Use the "from Stream" random nodes with the **Random** pin, so the same seed always gives the same maze.
 5. Pick your class in the Maze actor's `Algorithm` dropdown.
 
+## Lock and Key
+
+A small framework for "find the key, open the door" gameplay. The C++ classes only keep track of the rules. What a lock looks like, and what happens when it opens, is built by students in Blueprint children.
+
+| Class | What it is | Typical Blueprint child |
+| --- | --- | --- |
+| Maze Lock | Locked until a key with the same **Key ID** is used on it | `BP_Door`, `BP_Gate`, `BP_Chest` |
+| Maze Key | Opens every lock with the same Key ID | `BP_KeyCard`, `BP_FloorButton` |
+| Maze Pickup | Anything collected by touching it (a key is a pickup that also opens locks) | `BP_Coin`, `BP_HealthPack` |
+| Maze Lock Sequence | A list of locks that must be opened in order; it is itself a lock | `BP_VaultDoor` |
+| Maze Key Ring | Component holding the keys a player carries; added automatically on the first pickup | Read it for a HUD |
+
+Suggested content layout, already created in this project: `Content/LockAndKey/Locks`, `Keys`, `Pickups`, `Sequences`.
+
+### Build a door and a key
+
+1. In `Content/LockAndKey/Locks`, create a Blueprint Class, pick **Maze Lock** as the parent, and name it `BP_Door`.
+2. Add a Static Mesh component for the door. Leave its collision blocking so it stops the player.
+3. In the Event Graph, right-click and add **Event Unlocked**. From it, rotate the door mesh (a Timeline driving Set Relative Rotation gives a smooth swing).
+4. Optional: add **Event Unlock Failed** and show a "you need the key" message. `Reason` says whether it was the wrong key, already open, or not this lock's turn.
+5. In `Content/LockAndKey/Keys`, create a Blueprint Class with parent **Maze Key**, name it `BP_Key`, and add a mesh. Turn the mesh's collision off: the built-in Collider does the touching.
+6. Place both in the level and give them the same **Key ID** (for example `Red`). Play: walk into the key, then into the door.
+
+### Two kinds of key
+
+- **Carry** (default): the key is picked up and joins the player's Key Ring. Walking into a matching lock uses it.
+- **Trigger**: the key stays where it is and works as a switch or pressure plate. Touching it opens its **Target Locks**, or every lock with a matching Key ID if that list is empty.
+
+Touching works with any collider that generates overlap events, so a child Blueprint can add its own box or capsule instead of the default one. Pickups work the same way, with **Pick Up On Touch**.
+
+### Lock settings
+
+| Setting | What it does |
+| --- | --- |
+| Key ID | The key that opens it. `None` means no key is needed |
+| Starts Locked | Untick for something that begins open |
+| Consume Key | Opening the lock takes the key off the Key Ring |
+| Can Be Relocked | Allow the **Lock** node to lock it again |
+| Unlock On Touch | Try the keys of any player who walks into the Touch Area |
+| Show On Map | Mark it on the maze map |
+
+### Events and nodes
+
+| On | Events (override in the child, or bind from another Blueprint) | Nodes |
+| --- | --- | --- |
+| Lock | Unlocked, Locked, Unlock Failed, State Changed | Try Unlock, Try Unlock With Key Ring, Force Unlock, Lock, Is Locked, Accepts Key (overridable) |
+| Key | Picked Up, Used, Rejected | Use On Lock, Use Key, Pick Up, Put Back |
+| Pickup | Picked Up | Pick Up, Put Back, Can Be Picked Up (overridable) |
+| Lock Sequence | Step Unlocked, Wrong Order, Sequence Reset, plus all the Lock events | Reset Sequence, Get Progress, Get Next Lock, Get Num Locks |
+| Key Ring | Keys Changed | Get Key Ring, Has Key, Get Keys, Add Key, Remove Key |
+
+### Locks that must be opened in order
+
+1. Place the locks (for example three `BP_Pedestal` locks with Key IDs `A`, `B`, `C`) and their keys.
+2. Place a **Maze Lock Sequence**, or a Blueprint child of it such as `BP_VaultDoor`.
+3. On the sequence, add the three locks to **Locks** in the order they must be opened.
+4. The sequence's **Unlocked** event fires when the last lock opens. **Step Unlocked** fires for each one, which is useful for lighting up indicators.
+
+**On Wrong Order Action** decides what happens when the right key is used on a lock before its turn: `Reset All` (default) relocks every lock and hands back the keys they used up, so the player can always try again; `Ignore` changes nothing. Using the wrong key is never counted as a wrong-order attempt. Untick **Must Be In Order** to accept the locks in any order. A sequence can be a step in another sequence.
+
 ## Save, load and bake
 
 - **Export To File** / **Load From File** on the Maze actor write and read a small JSON file. A plain name such as `MyMaze` goes to `Saved/Mazes/MyMaze.json` in the project. The file can be edited by hand; the key is written inside it.

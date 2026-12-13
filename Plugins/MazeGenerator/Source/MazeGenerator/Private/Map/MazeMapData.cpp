@@ -1,5 +1,5 @@
-#include "MazeMapData.h"
-#include "MazeGrid.h"
+#include "Map/MazeMapData.h"
+#include "Maze/MazeGrid.h"
 
 void AMazeMapData::SetMaze(const UMazeGrid* Source, float InCellSize)
 {

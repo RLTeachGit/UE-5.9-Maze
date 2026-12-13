@@ -2,9 +2,9 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "Templates/SubclassOf.h"
-#include "MazeGrid.h"
-#include "MazeAlgorithm.h"
-#include "MazeLibrary.h"
+#include "Maze/MazeGrid.h"
+#include "Maze/MazeAlgorithm.h"
+#include "Maze/MazeLibrary.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -176,7 +176,7 @@ bool FMazeFileTest::RunTest(const FString& Parameters)
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "MazeActor.h"
+#include "Maze/MazeActor.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -248,9 +248,9 @@ bool FMazeActorTest::RunTest(const FString& Parameters)
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "MazeCharacter.h"
-#include "MazeGameMode.h"
-#include "MazeMapData.h"
+#include "Player/MazeCharacter.h"
+#include "Player/MazeGameMode.h"
+#include "Map/MazeMapData.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DefaultPawn.h"

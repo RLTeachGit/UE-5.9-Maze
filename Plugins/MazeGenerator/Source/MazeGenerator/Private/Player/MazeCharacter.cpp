@@ -1,5 +1,5 @@
-#include "MazeCharacter.h"
-#include "MazeTypes.h"
+#include "Player/MazeCharacter.h"
+#include "Maze/MazeTypes.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InputComponent.h"

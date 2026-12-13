@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
-#include "MazeTypes.h"
+#include "Maze/MazeTypes.h"
 #include "MazeActor.generated.h"
 
 class UMazeGrid;

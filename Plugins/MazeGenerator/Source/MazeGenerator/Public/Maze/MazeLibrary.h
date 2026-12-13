@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
-#include "MazeTypes.h"
+#include "Maze/MazeTypes.h"
 #include "MazeLibrary.generated.h"
 
 class UMazeGrid;

@@ -1,5 +1,5 @@
-#include "MazeAlgorithm.h"
-#include "MazeGrid.h"
+#include "Maze/MazeAlgorithm.h"
+#include "Maze/MazeGrid.h"
 #include "UObject/Package.h"
 
 void UMazeAlgorithm::Generate_Implementation(UMazeGrid* Grid, const FRandomStream& Random)

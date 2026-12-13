@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
-#include "MazeTypes.h"
+#include "Maze/MazeTypes.h"
 #include "MazeGrid.generated.h"
 
 /**

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "MazeTypes.h"
+#include "Maze/MazeTypes.h"
 
 class UMazeGrid;
 class UStaticMesh;

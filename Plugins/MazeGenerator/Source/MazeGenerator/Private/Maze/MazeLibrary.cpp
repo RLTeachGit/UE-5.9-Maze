@@ -1,5 +1,5 @@
-#include "MazeLibrary.h"
-#include "MazeGrid.h"
+#include "Maze/MazeLibrary.h"
+#include "Maze/MazeGrid.h"
 #include "UObject/Package.h"
 #include "Engine/StaticMesh.h"
 #include "Dom/JsonObject.h"

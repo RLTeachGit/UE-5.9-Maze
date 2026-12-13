@@ -1,6 +1,6 @@
-#include "MazeGameMode.h"
-#include "MazeActor.h"
-#include "MazeCharacter.h"
+#include "Player/MazeGameMode.h"
+#include "Maze/MazeActor.h"
+#include "Player/MazeCharacter.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
 
