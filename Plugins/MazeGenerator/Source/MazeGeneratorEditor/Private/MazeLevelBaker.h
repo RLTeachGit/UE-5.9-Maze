@@ -55,6 +55,9 @@ struct FRoomBakeParams
 	/** What to put at P1, P2, ... and E1, E2, ... Places with nothing set get a Target Point tagged Pickup1, Enemy2 and so on. */
 	TArray<UClass*> PickupClasses;
 	TArray<UClass*> EnemyClasses;
+	/** What to put on T tiles (a Room Teleporter class), and the start of the name of the map each one opens. */
+	UClass* TeleporterClass = nullptr;
+	FString TeleportLevelPrefix;
 
 	bool bMarkers = true;
 	FLinearColor StartMarkerColor = FLinearColor(0.1f, 0.9f, 0.2f);

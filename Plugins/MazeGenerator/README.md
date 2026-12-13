@@ -195,6 +195,7 @@ Instead of a generated level you can draw your own in Excel (or Numbers, or Goog
 | `X` | The goal (one only) |
 | `P1`, `P2`, ... | A pickup. The number picks the entry in **Pickup Classes** |
 | `E1`, `E2`, ... | An enemy. The number picks the entry in **Enemy Classes** |
+| `T1`, `T2`, ... | A teleporter to level 1, level 2, ... |
 | `:` | Corridor floor (optional: it only affects where roof lights go) |
 | empty | Nothing |
 
@@ -222,6 +223,26 @@ The plan appears in the level the same way up as on the overhead map: the top ro
 - Override **Pickup Spawned** or **Enemy Spawned** in a Blueprint child of Room Level Actor to set each one up as it is made. `Get Spawn Points` lists them all.
 - **Windows:** **Window Bottom** and **Window Top** (under Rooms > Size) set the height of the opening. **Block Windows** puts something invisible in each opening so the player cannot climb out; untick it if you fill the windows yourself. `Get Windows` and `Get Window Transform` say where they are.
 
+### Teleporters and more than one level
+
+A `T2` cell puts a blue pad on that tile. When the player walks onto it, level 2 is built in place of the current one and the player is put on its `S` tile. Pickups, enemies and doors are made again for the new level.
+
+The simplest way to set it up is by name:
+
+1. Name the spreadsheets so they end in the level number: `level_1.csv`, `level_2.csv`, `level_3.csv`.
+2. Drag them all into the same Content Browser folder.
+3. Drag `level_1` into the level. Its `T2` cells now lead to `level_2`, and a `T1` in `level_2` leads back.
+
+The name before the number can be anything (`Dungeon1`, `Dungeon2`), as long as the plans share it.
+
+Other ways to say where a teleporter goes, on the Room Level actor:
+
+- **Teleport Floor Plans:** entry 0 is where `T1` goes, entry 1 is `T2`, and so on. An entry here wins over the name. Use this if the game will be packaged, because plans found only by name are not included in a packaged game.
+- **A map instead of a floor plan:** if there is no floor plan with the right name, a map (an Unreal level) with that name is opened instead.
+- **Teleport Level Prefix** (advanced) sets the name to look for, for example `Stage` to find `Stage2`.
+
+To change how the pad looks, make a Blueprint child of **Room Teleporter** and choose it as **Teleporter Class** (advanced). Blueprint nodes: `Teleport To Level`, `Go To Floor Plan`, `Move Players To Start`, and the **Teleported** event.
+
 ### Other ways to load a plan
 
 - **From a file without importing:** under **Rooms > Floor Plan**, choose a `.csv` or `.txt` file with the `...` button next to **Floor Plan File** and press **Load Floor Plan File**. The contents are copied into **Floor Plan Text** and saved with the level.
@@ -242,7 +263,8 @@ The plan appears in the level the same way up as on the overhead map: the top ro
 | Windows | Get Windows, Get Window Transform |
 | Pickups and enemies | Get Spawn Points, Get Spawn Point World Location, Spawn Pickups And Enemies, Get Spawned Pickups And Enemies |
 | Layout (from Get Layout) | Get Rooms, Get Tile, Is Walkable, Is Wall, Find Path, Is Fully Connected, To Floor Plan Text, To Floor Plan Csv |
-| Events | Level Generated, Door Spawned, Pickup Spawned, Enemy Spawned |
+| Teleport | Teleport To Level, Go To Floor Plan, Move Players To Start, Get Teleport Level Name, Find Teleport Floor Plan, Open Map Named |
+| Events | Level Generated, Door Spawned, Pickup Spawned, Enemy Spawned, Teleported |
 
 ### Write your own generator in Blueprints
 
@@ -262,7 +284,7 @@ Suggested content layout, already created in this project: `Content/Rooms`.
 
 A maze loaded from a file into a Maze actor is not saved with the level. Bake it if you want to keep it.
 
-The Room Level actor has a **Bake To Level** button too. Its level has one Static Mesh actor per wall, floor and roof piece, a **Room Doorway Marker** in every doorway (tagged `Doorway`, with the opening's width, height and depth), the doors from Door Class if one is set, the pickups and enemies (or a Target Point tagged `Pickup1`, `Enemy2` and so on where no class is set), a Player Start, an exit marker tagged `MazeExit`, and lighting.
+The Room Level actor has a **Bake To Level** button too. Its level has one Static Mesh actor per wall, floor and roof piece, a **Room Doorway Marker** in every doorway (tagged `Doorway`, with the opening's width, height and depth), the doors from Door Class if one is set, the pickups and enemies (or a Target Point tagged `Pickup1`, `Enemy2` and so on where no class is set), a Room Teleporter on each `T` tile that opens the map with its number, a Player Start, an exit marker tagged `MazeExit`, and lighting.
 
 ## Coordinates
 

@@ -37,7 +37,7 @@ namespace
 		return FString::Printf(TEXT("%s%d"), *Letters, Line + 1);
 	}
 
-	const TCHAR* const PlanSymbolHelp = TEXT("Use # for walls, . for floor, : for corridor, D for a doorway, W for a window, S for the start, X for the end, P1 P2 ... for pickups and E1 E2 ... for enemies.");
+	const TCHAR* const PlanSymbolHelp = TEXT("Use # for walls, . for floor, : for corridor, D for a doorway, W for a window, S for the start, X for the end, P1 P2 ... for pickups, E1 E2 ... for enemies and T1 T2 ... for teleporters to other levels.");
 
 	struct FRouteNode
 	{
@@ -848,7 +848,7 @@ bool URoomLayout::ParsePlanCell(const FString& Token, FPlanCell& OutCell)
 		OutCell.bEnd = true;
 		return true;
 	}
-	if (Symbol.Len() >= 1 && Symbol.Len() <= 4 && (Symbol[0] == TEXT('P') || Symbol[0] == TEXT('E')))
+	if (Symbol.Len() >= 1 && Symbol.Len() <= 4 && (Symbol[0] == TEXT('P') || Symbol[0] == TEXT('E') || Symbol[0] == TEXT('T')))
 	{
 		const FString Digits = Symbol.Mid(1);
 		if (Digits.IsEmpty() || (Digits.IsNumeric() && !Digits.Contains(TEXT(".")) && !Digits.Contains(TEXT("-")) && !Digits.Contains(TEXT("+"))))
@@ -856,7 +856,7 @@ bool URoomLayout::ParsePlanCell(const FString& Token, FPlanCell& OutCell)
 			const int32 Number = Digits.IsEmpty() ? 1 : FCString::Atoi(*Digits);
 			if (Number >= 1)
 			{
-				(Symbol[0] == TEXT('P') ? OutCell.PickupNumber : OutCell.EnemyNumber) = Number;
+				(Symbol[0] == TEXT('P') ? OutCell.PickupNumber : Symbol[0] == TEXT('E') ? OutCell.EnemyNumber : OutCell.TeleportNumber) = Number;
 				return true;
 			}
 		}
@@ -1206,7 +1206,7 @@ bool URoomLayout::FromFloorPlanText(const FString& Text, FString& Error)
 			{
 				EndTile = FIntPoint(X, Y);
 			}
-			if (Cell.bStart || Cell.bEnd || Cell.PickupNumber > 0 || Cell.EnemyNumber > 0)
+			if (Cell.bStart || Cell.bEnd || Cell.PickupNumber > 0 || Cell.EnemyNumber > 0 || Cell.TeleportNumber > 0)
 			{
 				MarkerTiles.Add(FIntPoint(X, Y));
 			}
@@ -1244,6 +1244,10 @@ bool URoomLayout::FromFloorPlanText(const FString& Text, FString& Error)
 			if (Cell.EnemyNumber > 0)
 			{
 				AddSpawnPoint(ERoomSpawnKind::Enemy, Cell.EnemyNumber, Tile);
+			}
+			if (Cell.TeleportNumber > 0)
+			{
+				AddSpawnPoint(ERoomSpawnKind::Teleport, Cell.TeleportNumber, Tile);
 			}
 		}
 	}
@@ -1287,11 +1291,12 @@ FString URoomLayout::ToFloorPlanText() const
 FString URoomLayout::ToFloorPlanCsv() const
 {
 	TMap<FIntPoint, FString> Markers;
+	// A pickup, enemy or teleporter on the end tile is kept: the end is only a guess unless it was drawn.
+	Markers.Add(EndTile, TEXT("X"));
 	for (const FRoomSpawnPoint& Point : SpawnPoints)
 	{
-		Markers.Add(Point.Tile, FString::Printf(TEXT("%s%d"), Point.Kind == ERoomSpawnKind::Pickup ? TEXT("P") : TEXT("E"), Point.Number));
+		Markers.Add(Point.Tile, FString::Printf(TEXT("%s%d"), Point.Kind == ERoomSpawnKind::Pickup ? TEXT("P") : Point.Kind == ERoomSpawnKind::Enemy ? TEXT("E") : TEXT("T"), Point.Number));
 	}
-	Markers.Add(EndTile, TEXT("X"));
 	Markers.Add(StartTile, TEXT("S"));
 
 	FString Text;

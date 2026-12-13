@@ -6,8 +6,13 @@
 #include "Rooms/RoomLevelActor.h"
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomFloorPlan.h"
+#include "Rooms/RoomTeleporter.h"
 
 #include "Editor.h"
+#include "AssetToolsModule.h"
+#include "IAssetTools.h"
+#include "AssetTypeActions_Base.h"
+#include "EditorFramework/AssetImportData.h"
 #include "FileHelpers.h"
 #include "ToolMenus.h"
 #include "PropertyEditorModule.h"
@@ -98,6 +103,31 @@ private:
 	FString Category;
 };
 
+/**
+ * Tells the Content Browser that a Room Floor Plan comes from a file. Without this Unreal will not
+ * re-import one by itself when its spreadsheet is saved, and there is no Reimport in its right-click menu.
+ */
+class FRoomFloorPlanActions : public FAssetTypeActions_Base
+{
+public:
+	virtual FText GetName() const override { return LOCTEXT("RoomFloorPlanName", "Room Floor Plan"); }
+	virtual FColor GetTypeColor() const override { return FColor(40, 150, 255); }
+	virtual UClass* GetSupportedClass() const override { return URoomFloorPlan::StaticClass(); }
+	virtual uint32 GetCategories() override { return EAssetTypeCategories::Misc; }
+	virtual bool IsImportedAsset() const override { return true; }
+	virtual void GetResolvedSourceFilePaths(const TArray<UObject*>& TypeAssets, TArray<FString>& OutSourceFilePaths) const override
+	{
+		for (UObject* Asset : TypeAssets)
+		{
+			const URoomFloorPlan* Plan = Cast<URoomFloorPlan>(Asset);
+			if (Plan && Plan->AssetImportData)
+			{
+				Plan->AssetImportData->ExtractFilenames(OutSourceFilePaths);
+			}
+		}
+	}
+};
+
 class FMazeGeneratorEditorModule : public IModuleInterface
 {
 public:
@@ -114,6 +144,9 @@ public:
 		PropertyModule.FindOrCreateSection(ARoomLevelActor::StaticClass()->GetFName(), "General", LOCTEXT("General", "General"))->AddCategory("Rooms");
 		PropertyModule.NotifyCustomizationModuleChanged();
 
+		FloorPlanActions = MakeShared<FRoomFloorPlanActions>();
+		FAssetToolsModule::GetModule().Get().RegisterAssetTypeActions(FloorPlanActions.ToSharedRef());
+
 		RoomBakeHandle = ARoomLevelActor::OnBakeRequested.AddRaw(this, &FMazeGeneratorEditorModule::BakeRoomActorWithDialog);
 		BakeHandle = AMazeActor::OnBakeRequested.AddRaw(this, &FMazeGeneratorEditorModule::BakeActorWithDialog);
 
@@ -129,6 +162,11 @@ public:
 	virtual void ShutdownModule() override
 	{
 		ImportCommand.Reset();
+		if (FloorPlanActions.IsValid() && FModuleManager::Get().IsModuleLoaded("AssetTools"))
+		{
+			FAssetToolsModule::GetModule().Get().UnregisterAssetTypeActions(FloorPlanActions.ToSharedRef());
+		}
+		FloorPlanActions.Reset();
 		if (FPropertyEditorModule* PropertyModule = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
 		{
 			if (UObjectInitialized())
@@ -144,6 +182,8 @@ public:
 	}
 
 private:
+	TSharedPtr<FRoomFloorPlanActions> FloorPlanActions;
+
 	void RegisterMenus()
 	{
 		FToolMenuOwnerScoped OwnerScoped(this);
@@ -313,6 +353,8 @@ private:
 		Params.RoofMaterial = RoofMaterial.Get();
 		Params.DoorClass = DoorClass.Get();
 		Params.WallThickness = Actor->GetWallThickness();
+		Params.TeleporterClass = Actor->TeleporterClass.Get();
+		Params.TeleportLevelPrefix = Actor->TeleportLevelPrefix;
 		Params.WindowBottom = Actor->WindowBottom;
 		Params.WindowTop = Actor->WindowTop;
 		Params.bBlockWindows = Actor->bBlockWindows;

@@ -2,6 +2,12 @@
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomLayoutGenerator.h"
 #include "Rooms/RoomFloorPlan.h"
+#include "Rooms/RoomTeleporter.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
+#include "GameFramework/Pawn.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Maze/MazeTypes.h"
 #include "Maze/MazeLibrary.h"
@@ -13,7 +19,9 @@
 #include "Components/PointLightComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
@@ -69,6 +77,11 @@ ARoomLevelActor::ARoomLevelActor()
 	EnemyMarkers->SetupAttachment(SceneRoot);
 	AMazeMarker::SetupMarkerComponent(EnemyMarkers);
 	EnemyMarkers->SetHiddenInGame(true);
+	TeleportMarkers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("TeleportMarkers"));
+	TeleportMarkers->SetupAttachment(SceneRoot);
+	AMazeMarker::SetupMarkerComponent(TeleportMarkers);
+	TeleportMarkers->SetHiddenInGame(true);
+	TeleporterClass = ARoomTeleporter::StaticClass();
 
 	const auto MakeMarkerPart = [this](const TCHAR* Name)
 	{
@@ -416,7 +429,7 @@ void ARoomLevelActor::RemoveLights()
 
 void ARoomLevelActor::ClearVisuals_Implementation()
 {
-	for (UInstancedStaticMeshComponent* Instances : { WallInstances.Get(), FloorInstances.Get(), RoofInstances.Get(), WindowBlockers.Get(), PickupMarkers.Get(), EnemyMarkers.Get() })
+	for (UInstancedStaticMeshComponent* Instances : { WallInstances.Get(), FloorInstances.Get(), RoofInstances.Get(), WindowBlockers.Get(), PickupMarkers.Get(), EnemyMarkers.Get(), TeleportMarkers.Get() })
 	{
 		if (Instances)
 		{
@@ -523,7 +536,7 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
 	}
 
 	// Markers for where pickups and enemies will appear when the game starts.
-	if (PickupMarkers && EnemyMarkers)
+	if (PickupMarkers && EnemyMarkers && TeleportMarkers)
 	{
 		const auto Colour = [this](UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
 		{
@@ -540,11 +553,19 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
 		};
 		Colour(PickupMarkers, FLinearColor(1.f, 0.8f, 0.05f));
 		Colour(EnemyMarkers, FLinearColor(0.9f, 0.05f, 0.05f));
+		Colour(TeleportMarkers, FLinearColor(0.05f, 0.6f, 1.f));
 
 		const float Across = FMath::Min(TileSize * 0.6f, 60.f);
 		for (const FRoomSpawnPoint& Point : LayoutToShow->GetSpawnPoints())
 		{
 			const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
+			if (Point.Kind == ERoomSpawnKind::Teleport)
+			{
+				const float Wide = FMath::Min(TileSize * 0.8f, 80.f);
+				TeleportMarkers->AddInstance(UMazeLibrary::FitMeshToBox(TeleportMarkers->GetStaticMesh(), FVector(Wide, Wide, 8.f),
+					URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator));
+				continue;
+			}
 			UInstancedStaticMeshComponent* Component = bPickup ? PickupMarkers.Get() : EnemyMarkers.Get();
 			Component->AddInstance(UMazeLibrary::FitMeshToBox(Component->GetStaticMesh(), FVector(Across, Across, bPickup ? 15.f : 180.f),
 				URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator));
@@ -757,6 +778,20 @@ void ARoomLevelActor::SpawnPickupsAndEnemies()
 	const FRotator Rotation(0.f, GetActorRotation().Yaw, 0.f);
 	for (const FRoomSpawnPoint& Point : Layout->GetSpawnPoints())
 	{
+		if (Point.Kind == ERoomSpawnKind::Teleport)
+		{
+			FActorSpawnParameters TeleporterParameters;
+			TeleporterParameters.Owner = this;
+			TeleporterParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			UClass* Class = TeleporterClass ? TeleporterClass.Get() : ARoomTeleporter::StaticClass();
+			if (ARoomTeleporter* Teleporter = World->SpawnActor<ARoomTeleporter>(Class, GetTileWorldLocation(Point.Tile), Rotation, TeleporterParameters))
+			{
+				Teleporter->Number = Point.Number;
+				Teleporter->Rooms = this;
+				SpawnedPickupsAndEnemies.Add(Teleporter);
+			}
+			continue;
+		}
 		const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
 		const TArray<TSubclassOf<AActor>>& Classes = bPickup ? PickupClasses : EnemyClasses;
 		const TSubclassOf<AActor> Class = Classes.IsValidIndex(Point.Number - 1) ? Classes[Point.Number - 1] : nullptr;
@@ -790,6 +825,154 @@ void ARoomLevelActor::SpawnPickupsAndEnemies()
 	{
 		UE_LOG(LogMaze, Warning, TEXT("%s: the floor plan uses %s, but nothing is set for them in Pickup Classes or Enemy Classes, so nothing was made there."),
 			*GetName(), *FString::Join(Missing.Array(), TEXT(", ")));
+	}
+}
+
+// ---------------------------------------------------------------- Teleport
+
+FString ARoomLevelActor::RemoveNumberFromEnd(const FString& Name)
+{
+	int32 Length = Name.Len();
+	while (Length > 0 && FChar::IsDigit(Name[Length - 1]))
+	{
+		--Length;
+	}
+	return Name.Left(Length);
+}
+
+FString ARoomLevelActor::GetCurrentMapName(const UObject* WorldContextObject)
+{
+	return UGameplayStatics::GetCurrentLevelName(WorldContextObject, true);
+}
+
+FString ARoomLevelActor::GetTeleportLevelName(int32 Number) const
+{
+	FString Prefix = TeleportLevelPrefix;
+	if (Prefix.IsEmpty())
+	{
+		Prefix = RemoveNumberFromEnd(FloorPlan ? FloorPlan->GetName() : GetCurrentMapName(this));
+	}
+	return FString::Printf(TEXT("%s%d"), *Prefix, Number);
+}
+
+URoomFloorPlan* ARoomLevelActor::FindTeleportFloorPlan(int32 Number) const
+{
+	if (TeleportFloorPlans.IsValidIndex(Number - 1) && TeleportFloorPlans[Number - 1])
+	{
+		return TeleportFloorPlans[Number - 1];
+	}
+	// A plan with the right name, next to the one in use.
+	if (FloorPlan && Number >= 1)
+	{
+		const FString Name = GetTeleportLevelName(Number);
+		const FString Package = FPackageName::GetLongPackagePath(FloorPlan->GetPackage()->GetName()) / Name;
+		if (FPackageName::IsValidLongPackageName(Package) && FPackageName::DoesPackageExist(Package))
+		{
+			return LoadObject<URoomFloorPlan>(nullptr, *(Package + TEXT(".") + Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+	}
+	return nullptr;
+}
+
+bool ARoomLevelActor::OpenMapNamed(const UObject* WorldContextObject, const FString& MapName)
+{
+	if (!WorldContextObject || MapName.IsEmpty())
+	{
+		return false;
+	}
+	TArray<FAssetData> Maps;
+	IAssetRegistry::GetChecked().GetAssetsByClass(UWorld::StaticClass()->GetClassPathName(), Maps);
+	for (const FAssetData& Map : Maps)
+	{
+		if (Map.AssetName.ToString().Equals(MapName, ESearchCase::IgnoreCase))
+		{
+			UGameplayStatics::OpenLevel(WorldContextObject, Map.PackageName);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ARoomLevelActor::TeleportToLevel(int32 Number)
+{
+	UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld())
+	{
+		return false;
+	}
+	// Arriving on top of another teleporter must not send the player straight on again.
+	if (bTeleportPending || World->GetTimeSeconds() - LastTeleportTime < TeleportCooldown)
+	{
+		return true;
+	}
+
+	if (URoomFloorPlan* Plan = FindTeleportFloorPlan(Number))
+	{
+		// Not now: this is called from inside the teleporter, which the rebuild removes.
+		bTeleportPending = true;
+		PendingTeleportPlan = Plan;
+		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			URoomFloorPlan* Next = PendingTeleportPlan;
+			PendingTeleportPlan = nullptr;
+			bTeleportPending = false;
+			GoToFloorPlan(Next);
+		}));
+		return true;
+	}
+
+	const FString Name = GetTeleportLevelName(Number);
+	if (OpenMapNamed(this, Name))
+	{
+		bTeleportPending = true;   // The map is on its way: ignore anything else.
+		return true;
+	}
+	UE_LOG(LogMaze, Warning, TEXT("%s: teleporter T%d has nowhere to go. Set entry %d of Teleport Floor Plans, or make a Room Floor Plan or a map called %s."),
+		*GetName(), Number, Number - 1, *Name);
+	return false;
+}
+
+void ARoomLevelActor::GoToFloorPlan(URoomFloorPlan* NewFloorPlan)
+{
+	if (!NewFloorPlan)
+	{
+		return;
+	}
+	FloorPlan = NewFloorPlan;
+	GenerateLevel();
+	MovePlayersToStart();
+	if (const UWorld* World = GetWorld())
+	{
+		LastTeleportTime = World->GetTimeSeconds();
+	}
+	ReceiveTeleported(NewFloorPlan);
+}
+
+void ARoomLevelActor::MovePlayersToStart()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const FTransform Start = GetPlayerStartTransform();
+	for (TActorIterator<APlayerController> It(World); It; ++It)
+	{
+		APlayerController* Player = *It;
+		APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (Pawn)
+		{
+			Pawn->TeleportTo(Start.GetLocation(), Start.Rotator(), false, true);
+			Player->SetControlRotation(Start.Rotator());
+			if (UPrimitiveComponent* Body = Cast<UPrimitiveComponent>(Pawn->GetRootComponent()))
+			{
+				Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			}
+			if (ACharacter* Character = Cast<ACharacter>(Pawn))
+			{
+				Character->GetCharacterMovement()->StopMovementImmediately();
+			}
+		}
 	}
 }
 
@@ -897,9 +1080,9 @@ void ARoomLevelActor::GivePlayersMazeCharacters()
 	}
 
 	bool bWaitingForAPlayer = World->GetNumPlayerControllers() == 0;
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	for (TActorIterator<APlayerController> It(World); It; ++It)
 	{
-		APlayerController* Player = It->Get();
+		APlayerController* Player = *It;
 		if (Player && !Player->GetPawn())
 		{
 			bWaitingForAPlayer = true;   // No pawn yet: it may still be on its way.

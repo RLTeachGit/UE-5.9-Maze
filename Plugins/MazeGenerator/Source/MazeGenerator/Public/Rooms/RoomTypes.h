@@ -29,7 +29,9 @@ enum class ERoomSpawnKind : uint8
 	/** P1, P2, ... in a floor plan. */
 	Pickup,
 	/** E1, E2, ... in a floor plan. */
-	Enemy
+	Enemy,
+	/** T1, T2, ... in a floor plan: a teleporter to level 1, level 2, ... */
+	Teleport
 };
 
 /** A place marked in a floor plan where something should be put: P1, P2, ... for pickups and E1, E2, ... for enemies. */

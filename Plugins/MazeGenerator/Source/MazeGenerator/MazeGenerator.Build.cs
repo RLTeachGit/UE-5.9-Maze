@@ -20,7 +20,8 @@ public class MazeGenerator : ModuleRules
 			"Json",
 			"InputCore",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			"AssetRegistry"
 		});
 	}
 }

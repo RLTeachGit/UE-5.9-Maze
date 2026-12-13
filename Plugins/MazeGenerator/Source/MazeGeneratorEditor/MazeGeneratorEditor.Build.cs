@@ -19,6 +19,7 @@ public class MazeGeneratorEditor : ModuleRules
 			"DesktopPlatform",
 			"ContentBrowser",
 			"PropertyEditor",
+			"AssetTools",
 			"MazeGenerator"
 		});
 	}

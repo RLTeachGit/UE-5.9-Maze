@@ -13,6 +13,7 @@
 #include "Rooms/RoomLayoutGenerator.h"
 #include "Rooms/RoomLevelActor.h"
 #include "Rooms/RoomFloorPlan.h"
+#include "Rooms/RoomTeleporter.h"
 #include "Map/MazeMapData.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -306,6 +307,12 @@ namespace
 		TEXT(",,,#,#,#,,,#,#,#,#,#,#,#,#,#,#,#,#,#,#,#,#,#,,,,\r\n")
 		TEXT(",,,,,,,,,,,,,,,,,,,,,,,,,,,,\r\n");
 
+	// A corridor with two teleporters.
+	const TCHAR* const TeleportPlan =
+		TEXT("#,#,#,#,#\n")
+		TEXT("#,S,T,t2,#\n")
+		TEXT("#,#,#,#,#\n");
+
 	// One room with a two-tile window, two pickups, an enemy, a start and an end.
 	const TCHAR* const FurnishedPlan =
 		TEXT("#,#,W,W,#,#,#\n")
@@ -397,6 +404,21 @@ bool FRoomSpreadsheetTest::RunTest(const FString& Parameters)
 		}
 		// Two rings of 12 tiles of centre line (3 each), joined by a slab 1.25 by 4.25 that swallows one side of each ring.
 		TestTrue(TEXT("thin walls: a double wall is filled in"), FMath::IsNearlyEqual(ThickArea, 3.0 + 3.0 + 1.25 * 4.25 - 2 * 0.25 * 4.25, 0.001));
+	}
+
+	// Teleporters: T2 goes to level 2, and T on its own is T1.
+	{
+		URoomLayout* Portal = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+		TestTrue(TEXT("teleport plan loads"), Portal->FromFloorPlanText(TeleportPlan, Error));
+		int32 Teleports = 0;
+		for (const FRoomSpawnPoint& Point : Portal->GetSpawnPoints())
+		{
+			Teleports += (Point.Kind == ERoomSpawnKind::Teleport && Point.Number == 2 && Point.Tile == FIntPoint(1, 3)) ? 1 : 0;
+			Teleports += (Point.Kind == ERoomSpawnKind::Teleport && Point.Number == 1 && Point.Tile == FIntPoint(1, 2)) ? 10 : 0;
+		}
+		TestEqual(TEXT("T and T2 are where they were drawn"), Teleports, 11);
+		TestTrue(TEXT("teleporters stand on floor"), Portal->IsWalkable(FIntPoint(1, 3)));
+		TestEqual(TEXT("teleporters are written back out"), Portal->ToFloorPlanCsv(), FString(TEXT("#,#,#,#,#\n#,S,T1,T2,#\n#,#,#,#,#\n")));
 	}
 
 	// Written out as a spreadsheet and read back, nothing is lost.
@@ -623,7 +645,7 @@ bool FRoomActorTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("pickups are on the floor of their tiles and enemies just above theirs"), bPlaced);
 			Rooms->PickupClasses.Reset();
 			Rooms->EnemyClasses.Reset();
-			AddExpectedMessage(TEXT("nothing is set for them in Pickup Classes or Enemy Classes"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+			AddExpectedMessage(TEXT("nothing is set for them in Pickup Classes or Enemy Classes"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);   // Here, and after the teleport further down.
 			Rooms->SpawnPickupsAndEnemies();
 			TestEqual(TEXT("with no classes set, nothing is made"), Rooms->GetSpawnedPickupsAndEnemies().Num(), 0);
 			TestTrue(TEXT("and the old ones are removed"), Spawned.Num() > 0 && !IsValid(Spawned[0]));
@@ -656,6 +678,58 @@ bool FRoomActorTest::RunTest(const FString& Parameters)
 			ACharacter* Walker = Rooms->GivePlayerMazeCharacter(Player);
 			TestTrue(TEXT("player given a character on the start tile"), Walker && Player->GetPawn() == Walker
 				&& Walker->GetActorLocation().Equals(Rooms->GetPlayerStartTransform().GetLocation(), 60.0));
+
+			// Teleporters: one is made on each T tile, and using it builds the next level here with the player at its start.
+			URoomFloorPlan* LevelOne = NewObject<URoomFloorPlan>(GetTransientPackage(), TEXT("level_1"));
+			LevelOne->Text = TeleportPlan;
+			URoomFloorPlan* LevelTwo = NewObject<URoomFloorPlan>(GetTransientPackage(), TEXT("level_2"));
+			LevelTwo->Text = FurnishedPlan;
+			Rooms->GoToFloorPlan(LevelOne);
+			TestTrue(TEXT("teleport: level 1 is built"), Rooms->FloorPlan == LevelOne && Rooms->GetLayout()->StartTile == FIntPoint(1, 1));
+			TestTrue(TEXT("teleport: the player is at its start"), Walker && Walker->GetActorLocation().Equals(Rooms->GetPlayerStartTransform().GetLocation(), 60.0));
+			// The game is not running in this test, so the pads are asked for by hand.
+			Rooms->SpawnPickupsAndEnemies();
+			TestEqual(TEXT("teleport: T2 looks for a level named after this one"), Rooms->GetTeleportLevelName(2), FString(TEXT("level_2")));
+			TestEqual(TEXT("teleport: the name can be chosen"), ARoomLevelActor::RemoveNumberFromEnd(TEXT("Stage12")), FString(TEXT("Stage")));
+			int32 TeleportersFound = 0;
+			ARoomTeleporter* ToLevelTwo = nullptr;
+			for (AActor* Made : Rooms->GetSpawnedPickupsAndEnemies())
+			{
+				if (ARoomTeleporter* Teleporter = Cast<ARoomTeleporter>(Made))
+				{
+					++TeleportersFound;
+					TestTrue(TEXT("teleport: the pad knows its Room Level"), Teleporter->Rooms == Rooms);
+					if (Teleporter->Number == 2)
+					{
+						ToLevelTwo = Teleporter;
+						TestTrue(TEXT("teleport: the pad is on its tile"), Teleporter->GetActorLocation().Equals(Rooms->GetTileWorldLocation(FIntPoint(1, 3)), 1.0));
+					}
+				}
+			}
+			TestEqual(TEXT("teleport: a pad on each T tile"), TeleportersFound, 2);
+			UInstancedStaticMeshComponent* TeleportMarkers = FindInstances(Rooms, TEXT("TeleportMarkers"));
+			TestTrue(TEXT("teleport: editor markers"), TeleportMarkers && TeleportMarkers->GetInstanceCount() == 2 && TeleportMarkers->bHiddenInGame);
+
+			TestTrue(TEXT("teleport: nothing set for T2 yet"), Rooms->FindTeleportFloorPlan(2) == nullptr);
+			AddExpectedMessage(TEXT("has nowhere to go"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+			TestTrue(TEXT("teleport: pads are ignored for a moment after arriving"), Rooms->TeleportToLevel(2) && Rooms->FloorPlan == LevelOne);
+			Rooms->TeleportCooldown = 0.f;
+			TestFalse(TEXT("teleport: nowhere to go is reported"), Rooms->TeleportToLevel(2));
+			Rooms->TeleportFloorPlans = { nullptr, LevelTwo };
+			TestTrue(TEXT("teleport: T2 uses the second entry"), Rooms->FindTeleportFloorPlan(2) == LevelTwo && Rooms->FindTeleportFloorPlan(1) == nullptr);
+			if (ToLevelTwo && Walker)
+			{
+				TestTrue(TEXT("teleport: accepted"), Rooms->TeleportToLevel(2));
+				TestTrue(TEXT("teleport: the level changes on the next frame, not inside the pad"), Rooms->FloorPlan == LevelOne && IsValid(ToLevelTwo));
+				++GFrameCounter;   // Timers only run once a frame, so pretend the next frame has come.
+				World->GetTimerManager().Tick(0.016f);
+				TestTrue(TEXT("teleport: level 2 is built"), Rooms->FloorPlan == LevelTwo && Rooms->GetWindows().Num() == 1);
+				TestTrue(TEXT("teleport: the player is at the new start"), Walker->GetActorLocation().Equals(Rooms->GetPlayerStartTransform().GetLocation(), 60.0)
+					&& URoomLayout::LocalLocationToTile(Rooms->GetActorTransform().InverseTransformPosition(Walker->GetActorLocation()), 100.f) == FIntPoint(2, 1));
+				// In a running game the new level's pickups, enemies and pads are made by themselves; here by hand.
+				Rooms->SpawnPickupsAndEnemies();
+				TestTrue(TEXT("teleport: the old pads are gone"), !IsValid(ToLevelTwo));
+			}
 
 			// Baked levels keep the layout for the map.
 			AMazeMapData* MapData = World->SpawnActor<AMazeMapData>();

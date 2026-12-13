@@ -8,6 +8,7 @@
 
 class URoomLayout;
 class URoomFloorPlan;
+class ARoomTeleporter;
 class URoomLayoutGenerator;
 class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
@@ -99,6 +100,29 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
 	TArray<TSubclassOf<AActor>> EnemyClasses;
+
+	/**
+	 * Where T1, T2, T3 ... in a floor plan take the player. The first entry is T1.
+	 * Leave an entry empty (or the whole list) to find the level by name: a plan called level_1
+	 * sends T2 to the Room Floor Plan called level_2 in the same folder, or else to a map called level_2.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TArray<TObjectPtr<URoomFloorPlan>> TeleportFloorPlans;
+
+	/**
+	 * The start of the name of the level a teleporter looks for, before the number.
+	 * Empty means the name of this level's Floor Plan (or of the map) with the number on its end taken off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", AdvancedDisplay)
+	FString TeleportLevelPrefix;
+
+	/** Seconds after arriving before teleporters work again, so landing on one does not send the player straight on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", AdvancedDisplay, meta = (ClampMin = "0.0"))
+	float TeleportCooldown = 1.f;
+
+	/** What is put on each T tile when the game starts. Make a Blueprint child of Room Teleporter to change its look. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", AdvancedDisplay)
+	TSubclassOf<ARoomTeleporter> TeleporterClass;
 
 	/** Decides where the rooms and corridors go. Blueprint classes based on Room Layout Generator appear here too. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
@@ -388,6 +412,45 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Rooms|Spawning")
 	TArray<AActor*> GetSpawnedPickupsAndEnemies() const;
 
+	// ------------------------------------------------------------ Teleport
+
+	/**
+	 * Go to level Number, the way a T tile does: build its floor plan here and put the players at its start,
+	 * or open the map of that name if there is no such floor plan. The change happens on the next frame.
+	 * @return false if no level with that number could be found.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport")
+	bool TeleportToLevel(int32 Number);
+
+	/** Build a different floor plan here, now, and put the players at its start. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport")
+	void GoToFloorPlan(URoomFloorPlan* NewFloorPlan);
+
+	/** Move every player to the start tile. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport")
+	void MovePlayersToStart();
+
+	/** The name of the level T-Number goes to, such as level_2. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Teleport")
+	FString GetTeleportLevelName(int32 Number) const;
+
+	/** The floor plan T-Number goes to, or nothing if it goes to a map or nowhere. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Teleport")
+	URoomFloorPlan* FindTeleportFloorPlan(int32 Number) const;
+
+	/** Open the map with this name, wherever it is in the project. @return false if there is no such map. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport", meta = (WorldContext = "WorldContextObject"))
+	static bool OpenMapNamed(const UObject* WorldContextObject, const FString& MapName);
+
+	/** "level_12" gives "level_". */
+	static FString RemoveNumberFromEnd(const FString& Name);
+	/** The name of the map being played, without the prefix Unreal adds when playing in the editor. */
+	static FString GetCurrentMapName(const UObject* WorldContextObject);
+
+	/** Fires after a teleporter has changed the floor plan and the players are at the new start. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Rooms|Teleport", meta = (DisplayName = "Teleported"))
+	void ReceiveTeleported(URoomFloorPlan* NewFloorPlan);
+
 	// ------------------------------------------------------------- Visuals
 
 	/**
@@ -455,6 +518,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> EnemyMarkers;
 
+	/** Blue discs that show where teleporters will appear. Editor only: hidden when the game runs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> TeleportMarkers;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
 	TObjectPtr<UStaticMeshComponent> StartMarkerPad;
 
@@ -508,6 +575,12 @@ protected:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> SpawnedPickupsAndEnemies;
+
+	/** The floor plan a teleporter has asked for, built on the next frame. */
+	UPROPERTY(Transient)
+	TObjectPtr<URoomFloorPlan> PendingTeleportPlan;
+	bool bTeleportPending = false;
+	double LastTeleportTime = -100.0;
 
 	/** The settings the current layout was made from, so moving the actor does not rebuild it. */
 	uint32 LayoutSettingsHash = 0;

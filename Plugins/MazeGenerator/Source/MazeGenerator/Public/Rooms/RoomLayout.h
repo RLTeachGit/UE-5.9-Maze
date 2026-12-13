@@ -247,6 +247,7 @@ private:
 		/** 0 for none, otherwise the number after P or E. */
 		int32 PickupNumber = 0;
 		int32 EnemyNumber = 0;
+		int32 TeleportNumber = 0;
 	};
 	/** Turn what is written in one cell into a tile. Returns false if it is not a floor plan symbol. */
 	static bool ParsePlanCell(const FString& Token, FPlanCell& OutCell);

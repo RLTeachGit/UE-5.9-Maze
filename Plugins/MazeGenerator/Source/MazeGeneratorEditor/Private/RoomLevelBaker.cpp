@@ -1,4 +1,5 @@
 #include "MazeLevelBaker.h"
+#include "Rooms/RoomTeleporter.h"
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomDoorwayMarker.h"
 #include "Maze/MazeLibrary.h"
@@ -156,6 +157,7 @@ bool MazeLevelBaker::BakeRoomsToNewLevel(const FRoomBakeParams& Params, const FS
 	TStrongObjectPtr<UMaterialInterface> RoofMaterial(Params.RoofMaterial ? Params.RoofMaterial : Params.FloorMaterial);
 	TStrongObjectPtr<UMaterialInterface> MarkerMaterial(Params.MarkerMaterial);
 	TStrongObjectPtr<UClass> DoorClass(Params.DoorClass);
+	TStrongObjectPtr<UClass> TeleporterClassKeptAlive(Params.TeleporterClass);
 	TArray<TStrongObjectPtr<UClass>> PickupClasses;
 	TArray<TStrongObjectPtr<UClass>> EnemyClasses;
 	for (UClass* Class : Params.PickupClasses)
@@ -303,6 +305,22 @@ bool MazeLevelBaker::BakeRoomsToNewLevel(const FRoomBakeParams& Params, const FS
 		int32 SpawnNumber = 0;
 		for (const FRoomSpawnPoint& Point : Layout->GetSpawnPoints())
 		{
+			if (Point.Kind == ERoomSpawnKind::Teleport)
+			{
+				// No Room Level in a baked level, so the teleporter opens the map with its number by itself.
+				FActorSpawnParameters TeleporterParameters;
+				TeleporterParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				UClass* TeleporterClass = P.TeleporterClass ? P.TeleporterClass : ARoomTeleporter::StaticClass();
+				if (ARoomTeleporter* Teleporter = World->SpawnActor<ARoomTeleporter>(TeleporterClass, URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator, TeleporterParameters))
+				{
+					Teleporter->Number = Point.Number;
+					Teleporter->LevelPrefix = P.TeleportLevelPrefix;
+					Teleporter->Tags.AddUnique(FName(*FString::Printf(TEXT("Teleport%d"), Point.Number)));
+					Teleporter->SetActorLabel(FString::Printf(TEXT("Teleport%d_%d"), Point.Number, SpawnNumber++));
+					Teleporter->SetFolderPath(TEXT("Rooms/Teleporters"));
+				}
+				continue;
+			}
 			const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
 			const TArray<TStrongObjectPtr<UClass>>& Classes = bPickup ? PickupClasses : EnemyClasses;
 			UClass* Class = Classes.IsValidIndex(Point.Number - 1) ? Classes[Point.Number - 1].Get() : nullptr;
