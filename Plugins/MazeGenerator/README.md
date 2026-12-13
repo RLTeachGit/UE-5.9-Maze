@@ -219,7 +219,7 @@ The plan appears in the level the same way up as on the overhead map: the top ro
 
 - **Pickups:** on the Room Level actor, add entries to **Pickup Classes**. Entry 0 is used for every `P1` in the plan, entry 1 for every `P2`, and so on. They are created when the game starts, in the middle of their tile at floor level.
 - **Enemies:** the same with **Enemy Classes** and `E1`, `E2`, ... They are created 100 units above the floor so a character does not start inside it.
-- In the editor, yellow discs show where pickups will appear and red posts show enemies. They are hidden when the game runs.
+- In the editor, yellow discs show where pickups will appear and orange posts show enemies. They are hidden when the game runs.
 - Override **Pickup Spawned** or **Enemy Spawned** in a Blueprint child of Room Level Actor to set each one up as it is made. `Get Spawn Points` lists them all.
 - **Windows:** **Window Bottom** and **Window Top** (under Rooms > Size) set the height of the opening. **Block Windows** puts something invisible in each opening so the player cannot climb out; untick it if you fill the windows yourself. `Get Windows` and `Get Window Transform` say where they are.
 
@@ -242,6 +242,34 @@ Other ways to say where a teleporter goes, on the Room Level actor:
 - **Teleport Level Prefix** (advanced) sets the name to look for, for example `Stage` to find `Stage2`.
 
 To change how the pad looks, make a Blueprint child of **Room Teleporter** and choose it as **Teleporter Class** (advanced). Blueprint nodes: `Teleport To Level`, `Go To Floor Plan`, `Move Players To Start`, and the **Teleported** event.
+
+### Levels you build yourself
+
+The start, goal, pickups, enemies and teleporters also work in a level you build by hand, with no floor plan and no Room Level. Two actors do it, both in the Place Actors panel:
+
+- **Level Marker** stands for one letter. Put it on the floor and set its **Kind** (Start, End, Pickup, Enemy or Teleporter) and its **Number**. In the editor it shows its letters (`S`, `X`, `P1`, `E2`, `T3`) in the same colours as a floor plan.
+- **Level Setup** is placed once per level. It has the same **Pickup Classes** and **Enemy Classes** lists as a Room Level: entry 0 is `P1` / `E1`, entry 1 is `P2` / `E2`.
+
+When the game starts:
+
+| Marker | What happens |
+| --- | --- |
+| Start (`S`) | The player is put here, facing the way the marker faces, and given a walking character if they are not one already |
+| End (`X`) | Walking onto it fires **Goal Reached** on the Level Setup, and **On Goal Reached** on the marker |
+| Pickup (`P1`...) | The class from Pickup Classes is made on the marker |
+| Enemy (`E1`...) | The class from Enemy Classes is made 100 units above the marker, facing its way |
+| Teleporter (`T2`...) | A teleporter pad that opens the map with that number: in `Level_1`, `T2` opens `Level_2` |
+
+Good to know:
+
+- A marker's own **Actor Class** wins over the lists, for a one-off.
+- If you forget the Level Setup, one with default settings is made when the game starts, so the start, goal and teleporters still work. Pickups and enemies then need the marker's own Actor Class.
+- Name your maps so they end in the level number (`Level_1`, `Level_2`), or set **Teleport Level Prefix** on the Level Setup.
+- You can also place a **Room Teleporter** directly, without a marker.
+- The start and goal markers show in the game; untick **Show Start And Goal In Game** to hide them. The other markers are only ever seen in the editor.
+- The overhead map needs a Maze or a Room Level, so it is not shown in a hand-built level.
+
+Blueprint nodes on Level Setup: `Get Markers`, `Spawn Pickups And Enemies`, `Get Spawned Pickups And Enemies`, `Get Player Start Transform`, `Move Players To Start`, `Teleport To Level`, and the events **Pickup Spawned**, **Enemy Spawned** and **Goal Reached**.
 
 ### Other ways to load a plan
 

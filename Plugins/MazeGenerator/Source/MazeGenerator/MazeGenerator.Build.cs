@@ -23,5 +23,11 @@ public class MazeGenerator : ModuleRules
 			"SlateCore",
 			"AssetRegistry"
 		});
+
+		// Only so Level Marker labels can turn to face the editor camera.
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.Add("UnrealEd");
+		}
 	}
 }

@@ -1,5 +1,7 @@
 #include "Rooms/RoomTeleporter.h"
 #include "Rooms/RoomLevelActor.h"
+#include "Level/LevelSetup.h"
+#include "Maze/MazeTypes.h"
 #include "Maze/MazeMarker.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -55,6 +57,19 @@ void ARoomTeleporter::UseTeleporter_Implementation(APawn* Player)
 		Rooms->TeleportToLevel(Number);
 		return;
 	}
+	// A level built by hand: the Level Setup knows the name, unless this pad was given its own.
+	if (LevelPrefix.IsEmpty())
+	{
+		if (ALevelSetup* Setup = ALevelSetup::Find(GetWorld()))
+		{
+			Setup->TeleportToLevel(Number);
+			return;
+		}
+	}
 	const FString Prefix = LevelPrefix.IsEmpty() ? ARoomLevelActor::RemoveNumberFromEnd(ARoomLevelActor::GetCurrentMapName(this)) : LevelPrefix;
-	ARoomLevelActor::OpenMapNamed(this, FString::Printf(TEXT("%s%d"), *Prefix, Number));
+	const FString Name = FString::Printf(TEXT("%s%d"), *Prefix, Number);
+	if (!ARoomLevelActor::OpenMapNamed(this, Name))
+	{
+		UE_LOG(LogMaze, Warning, TEXT("%s: teleporter T%d has nowhere to go. There is no map called %s."), *GetName(), Number, *Name);
+	}
 }

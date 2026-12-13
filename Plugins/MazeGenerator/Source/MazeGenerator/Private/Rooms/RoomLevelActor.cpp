@@ -552,7 +552,7 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
 			}
 		};
 		Colour(PickupMarkers, FLinearColor(1.f, 0.8f, 0.05f));
-		Colour(EnemyMarkers, FLinearColor(0.9f, 0.05f, 0.05f));
+		Colour(EnemyMarkers, FLinearColor(0.9f, 0.35f, 0.05f));   // Orange, as in the spreadsheet; red is the goal.
 		Colour(TeleportMarkers, FLinearColor(0.05f, 0.6f, 1.f));
 
 		const float Across = FMath::Min(TileSize * 0.6f, 60.f);

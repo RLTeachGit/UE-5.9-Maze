@@ -14,6 +14,8 @@
 #include "Rooms/RoomLevelActor.h"
 #include "Rooms/RoomFloorPlan.h"
 #include "Rooms/RoomTeleporter.h"
+#include "Level/LevelMarker.h"
+#include "Level/LevelSetup.h"
 #include "Map/MazeMapData.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -738,6 +740,88 @@ bool FRoomActorTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("map data keeps the doorways"), MapData->RoomLayout->GetDoorways().Num(), Rooms->GetNumDoorways());
 		}
 	}
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelMarkerTest, "Maze.Level.Markers", RoomTestFlags)
+bool FLevelMarkerTest::RunTest(const FString& Parameters)
+{
+	// A level built by hand: markers do the job the letters do in a floor plan.
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+	Context.SetCurrentWorld(World);
+
+	const auto Place = [World](ELevelMarkerKind Kind, int32 Number, const FVector& Location, float Yaw = 0.f)
+	{
+		ALevelMarker* Marker = World->SpawnActor<ALevelMarker>(Location, FRotator(0.f, Yaw, 0.f));
+		Marker->Kind = Kind;
+		Marker->Number = Number;
+		Marker->UpdateMarker();
+		return Marker;
+	};
+	ALevelMarker* Start = Place(ELevelMarkerKind::Start, 1, FVector(100.0, 200.0, 0.0), 90.f);
+	ALevelMarker* Goal = Place(ELevelMarkerKind::End, 1, FVector(900.0, 0.0, 0.0));
+	ALevelMarker* Coin = Place(ELevelMarkerKind::Pickup, 1, FVector(300.0, 0.0, 0.0));
+	ALevelMarker* Gem = Place(ELevelMarkerKind::Pickup, 2, FVector(400.0, 0.0, 0.0));
+	ALevelMarker* Guard = Place(ELevelMarkerKind::Enemy, 2, FVector(500.0, 0.0, 0.0), 180.f);
+	ALevelMarker* Portal = Place(ELevelMarkerKind::Teleporter, 3, FVector(600.0, 0.0, 0.0));
+	ALevelMarker* Unset = Place(ELevelMarkerKind::Enemy, 5, FVector(700.0, 0.0, 0.0));
+
+	TestEqual(TEXT("symbols match the floor plan letters"), Start->GetSymbol() + Goal->GetSymbol() + Gem->GetSymbol() + Guard->GetSymbol() + Portal->GetSymbol(), FString(TEXT("SXP2E2T3")));
+	TestTrue(TEXT("first start is found"), ALevelMarker::FindFirst(World, ELevelMarkerKind::Start) == Start);
+	TestTrue(TEXT("no setup until one is placed or the game starts"), ALevelSetup::Find(World) == nullptr);
+
+	ALevelSetup* Setup = World->SpawnActor<ALevelSetup>();
+	TestTrue(TEXT("setup is found"), ALevelSetup::Find(World, true) == Setup);
+	Setup->PickupClasses = { ATargetPoint::StaticClass() };              // P1 only
+	Setup->EnemyClasses = { nullptr, ATargetPoint::StaticClass() };      // E2 only
+	Setup->TeleportLevelPrefix = TEXT("Stage_");
+	Gem->ActorClass = ADefaultPawn::StaticClass();                        // P2 says for itself what it is
+
+	TestEqual(TEXT("markers are listed by kind"), Setup->GetMarkers(ELevelMarkerKind::Pickup).Num(), 2);
+	TestTrue(TEXT("has a start"), Setup->HasStart());
+	const FTransform StartAt = Setup->GetPlayerStartTransform();
+	TestTrue(TEXT("the player starts just above the S marker, facing its way"),
+		StartAt.GetLocation().Equals(FVector(100.0, 200.0, 100.0), 0.1) && FMath::IsNearlyEqual(StartAt.Rotator().Yaw, 90.0, 0.1));
+
+	AddExpectedMessage(TEXT("the level has markers for E5"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	Setup->SpawnPickupsAndEnemies();
+	const TArray<AActor*> Made = Setup->GetSpawnedPickupsAndEnemies();
+	TestEqual(TEXT("P1, P2, E2 and T3 are made, E5 is not"), Made.Num(), 4);
+	int32 Right = 0;
+	for (AActor* Actor : Made)
+	{
+		const FVector At = Actor->GetActorLocation();
+		Right += (Actor->IsA<ATargetPoint>() && At.Equals(Coin->GetActorLocation(), 1.0)) ? 1 : 0;                      // P1 from the list, on the floor
+		Right += (Actor->IsA<ADefaultPawn>() && At.Equals(Gem->GetActorLocation(), 1.0)) ? 1 : 0;                       // P2 from its own class
+		Right += (Actor->IsA<ATargetPoint>() && At.Equals(Guard->GetActorLocation() + FVector(0.0, 0.0, 100.0), 1.0)
+			&& FMath::IsNearlyEqual(FMath::Abs(Actor->GetActorRotation().Yaw), 180.0, 0.1)) ? 1 : 0;                      // E2 raised, facing the marker's way
+		if (const ARoomTeleporter* Teleporter = Cast<ARoomTeleporter>(Actor))
+		{
+			Right += (Teleporter->Number == 3 && Teleporter->LevelPrefix == TEXT("Stage_") && At.Equals(Portal->GetActorLocation(), 1.0)) ? 1 : 0;
+		}
+	}
+	TestEqual(TEXT("each is the right thing in the right place"), Right, 4);
+	TestEqual(TEXT("the teleporter's map is named from the prefix"), Setup->GetTeleportLevelName(3), FString(TEXT("Stage_3")));
+	AddExpectedMessage(TEXT("has nowhere to go"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	TestFalse(TEXT("a map that does not exist is reported"), Setup->TeleportToLevel(3));
+
+	// A flying player becomes a walking character on the start; one that already walks is just moved.
+	APlayerController* Player = World->SpawnActor<APlayerController>();
+	Player->Possess(World->SpawnActor<ADefaultPawn>(FVector(0.0, 0.0, 5000.0), FRotator::ZeroRotator));
+	ACharacter* Walker = Setup->GivePlayerMazeCharacter(Player);
+	TestTrue(TEXT("player given a character on the start"), Walker && Player->GetPawn() == Walker && Walker->GetActorLocation().Equals(StartAt.GetLocation(), 60.0));
+	if (Walker)
+	{
+		Walker->SetActorLocation(FVector(5000.0, 5000.0, 500.0));
+		TestTrue(TEXT("a walking player is not swapped again"), Setup->GivePlayerMazeCharacter(Player) == nullptr);
+		Setup->MovePlayersToStart();
+		TestTrue(TEXT("players can be sent back to the start"), Walker->GetActorLocation().Equals(StartAt.GetLocation(), 60.0));
+	}
+	(void)Unset;
 
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);

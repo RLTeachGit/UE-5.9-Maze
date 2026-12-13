@@ -514,7 +514,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> PickupMarkers;
 
-	/** Red posts that show where enemies will appear. Editor only: hidden when the game runs. */
+	/** Orange posts that show where enemies will appear. Editor only: hidden when the game runs. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> EnemyMarkers;
 

@@ -1,6 +1,7 @@
 #include "Player/MazeGameMode.h"
 #include "Maze/MazeActor.h"
 #include "Rooms/RoomLevelActor.h"
+#include "Level/LevelMarker.h"
 #include "Player/MazeCharacter.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
@@ -26,6 +27,12 @@ void AMazeGameMode::RestartPlayer(AController* NewPlayer)
 		if (RoomsIt)
 		{
 			RestartPlayerAtTransform(NewPlayer, RoomsIt->GetPlayerStartTransform());
+			return;
+		}
+		// A level built by hand: the S marker.
+		if (const ALevelMarker* Start = ALevelMarker::FindFirst(GetWorld(), ELevelMarkerKind::Start))
+		{
+			RestartPlayerAtTransform(NewPlayer, Start->GetSpawnTransform());
 			return;
 		}
 	}
