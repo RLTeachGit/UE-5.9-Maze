@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Richard Leinfellner
+ * SPDX-License-Identifier: MIT
+ * See the LICENSE file in the project root for license terms.
+ */
+
 #include "RoomFloorPlanFactory.h"
 #include "Rooms/RoomFloorPlan.h"
 #include "Rooms/RoomLayout.h"
