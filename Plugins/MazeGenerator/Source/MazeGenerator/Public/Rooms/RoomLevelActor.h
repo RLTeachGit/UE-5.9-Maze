@@ -1,0 +1,515 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Engine/EngineTypes.h"
+#include "Rooms/RoomTypes.h"
+#include "RoomLevelActor.generated.h"
+
+class URoomLayout;
+class URoomFloorPlan;
+class URoomLayoutGenerator;
+class UInstancedStaticMeshComponent;
+class UStaticMeshComponent;
+class UPointLightComponent;
+class UStaticMesh;
+class UMaterialInterface;
+class UMazeMapWidget;
+class ACharacter;
+class ARoomLevelActor;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRoomLevelGenerated, URoomLayout*, Layout);
+
+#if WITH_EDITOR
+/** Raised when Bake To Level is pressed on a Room Level actor. The editor module does the actual work. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnRoomLevelBakeRequested, ARoomLevelActor*);
+#endif
+
+/**
+ * Drop this in a level to get a set of rooms joined by corridors, with a gap left wherever a door belongs.
+ *
+ * The level is made of square tiles, one metre across by default. Tile (0, 0) is centred on the actor,
+ * the level grows along +X and +Y, and the top of the floor is at the actor's height.
+ */
+UCLASS(Blueprintable)
+class MAZEGENERATOR_API ARoomLevelActor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ARoomLevelActor();
+
+	// ------------------------------------------------------------ Settings
+
+	/**
+	 * A floor plan to build, instead of generating rooms. Leave empty for generated rooms.
+	 * To make one, drag a .csv file saved from a spreadsheet into the Content Browser.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TObjectPtr<URoomFloorPlan> FloorPlan;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "1", ClampMax = "100", UIMax = "30"))
+	int32 NumberOfRooms = 6;
+
+	/** The smallest a room can be, in tiles (metres, unless Tile Size is changed). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "1", ClampMax = "100"))
+	FIntPoint MinRoomSize = FIntPoint(5, 5);
+
+	/** The largest a room can be, in tiles. Each room is a random size between the smallest and this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "1", ClampMax = "100"))
+	FIntPoint MaxRoomSize = FIntPoint(10, 10);
+
+	/** The same seed always makes the same level. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	int32 Seed = 12345;
+
+	/** Width of the corridors, in tiles. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "1", ClampMax = "20", UIMax = "6"))
+	int32 CorridorWidth = 2;
+
+	/** Width of the doorways, in tiles. Never wider than the corridor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "1", ClampMax = "20", UIMax = "6"))
+	int32 DoorWidth = 1;
+
+	/** Corridors added on top of the ones needed to reach every room, so there is more than one route. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms", meta = (ClampMin = "0", UIMax = "10"))
+	int32 ExtraConnections = 0;
+
+	/** Put a roof over the rooms and corridors. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	bool bRoof = false;
+
+	/**
+	 * An actor to put in every doorway when the game starts, for example your own door Blueprint.
+	 * It is placed in the middle of the doorway at floor level, with its forward (X) direction pointing out of the room.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TSubclassOf<AActor> DoorClass;
+
+	/**
+	 * What to put at P1, P2, P3 ... in a floor plan when the game starts. The first entry is P1.
+	 * Each is placed in the middle of its tile at floor level.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TArray<TSubclassOf<AActor>> PickupClasses;
+
+	/**
+	 * What to put at E1, E2, E3 ... in a floor plan when the game starts. The first entry is E1.
+	 * Each is placed in the middle of its tile, 100 units above the floor so a character does not start in it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TArray<TSubclassOf<AActor>> EnemyClasses;
+
+	/** Decides where the rooms and corridors go. Blueprint classes based on Room Layout Generator appear here too. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	TSubclassOf<URoomLayoutGenerator> Generator;
+
+	/** Build the level whenever the actor is placed or a setting changes. Turn off to build it yourself by calling Generate Level. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	bool bGenerateAutomatically = true;
+
+	// ---------------------------------------------------------- Floor plan
+
+	/** Build the level from the Floor Plan Text below instead of generating one. A Floor Plan asset, if one is chosen above, wins. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floor Plan")
+	bool bUseFloorPlan = false;
+
+	/** A .csv or .txt file to read with the Load Floor Plan File button. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floor Plan", meta = (FilePathFilter = "Floor plans (*.csv, *.txt)|*.csv;*.txt"))
+	FFilePath FloorPlanFile;
+
+	/**
+	 * The floor plan: the contents of a .csv file, cells pasted from a spreadsheet, or plain text with one character per tile.
+	 * # wall, . floor, : corridor floor, D doorway, W window, S start, X end, P1 P2 ... pickups, E1 E2 ... enemies.
+	 * It is saved with the level, so the file is not needed again once it has been loaded.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floor Plan", meta = (MultiLine = "true"))
+	FString FloorPlanText;
+
+	/** What is wrong with the floor plan, if it could not be used. Empty when all is well. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Floor Plan")
+	FString FloorPlanProblem;
+
+	/** Read Floor Plan File into Floor Plan Text and build the level from it. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Rooms|Floor Plan")
+	void LoadFloorPlanFile();
+
+	/** Write this level's floor plan to Floor Plan File, or to Saved/Rooms in the project if no file is chosen. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Rooms|Floor Plan")
+	void ExportFloorPlanFile();
+
+	/**
+	 * Build the level from a floor plan file.
+	 * @param FileName  A name such as "MyPlan" loads Saved/Rooms/MyPlan.csv in the project. A full path loads exactly that file.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Floor Plan")
+	bool LoadFloorPlan(const FString& FileName);
+
+	/** Build the level from floor plan text. Returns false, and leaves the level alone, if the text cannot be used. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Floor Plan")
+	bool BuildFromFloorPlanText(const FString& Text);
+
+	/**
+	 * Save this level's floor plan as a file that can be edited and loaded again: a spreadsheet (.csv),
+	 * or plain text if the name ends in .txt (which leaves out pickups and enemies).
+	 * @param FileName  A name such as "MyPlan" saves to Saved/Rooms/MyPlan.csv in the project. A full path saves exactly there.
+	 * @param FullPath  Where the file was written.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Floor Plan")
+	bool ExportFloorPlan(const FString& FileName, FString& FullPath);
+
+	/** Turn a floor plan file name into the full path used by the load and export nodes. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floor Plan")
+	static FString GetFloorPlanFilePath(const FString& FileName);
+
+	// ---------------------------------------------------------------- Size
+
+	/** Width of one tile. 100 is one metre. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "10.0"))
+	float TileSize = 100.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "1.0"))
+	float WallHeight = 300.f;
+
+	/** Height of the doorways. The wall carries on above them. 0, or anything taller than the walls, leaves them open to the top. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "0.0"))
+	float DoorHeight = 220.f;
+
+	/**
+	 * How thick the walls are. A wall is still one whole tile in the plan, but it is built this thick
+	 * through the middle of its tiles, so the rooms come out a little bigger than their tile count.
+	 * Set it to the Tile Size for walls that fill their tiles.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "1.0"))
+	float WallThickness = 25.f;
+
+	/** Height of the bottom of the window openings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "0.0"))
+	float WindowBottom = 100.f;
+
+	/** Height of the top of the window openings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size", meta = (ClampMin = "0.0"))
+	float WindowTop = 220.f;
+
+	/** Stop the player climbing out through the windows, with something invisible in each opening. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Size")
+	bool bBlockWindows = true;
+
+	// ---------------------------------------------------------------- Look
+
+	/** Mesh used for the walls. It is stretched to fit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look")
+	TObjectPtr<UStaticMesh> WallMesh;
+
+	/** Mesh used for the floor and the roof. It is stretched to fit. Clear it to have no floor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look")
+	TObjectPtr<UStaticMesh> FloorMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look")
+	TObjectPtr<UMaterialInterface> WallMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look")
+	TObjectPtr<UMaterialInterface> FloorMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look")
+	TObjectPtr<UMaterialInterface> RoofMaterial;
+
+	/** With a roof on it is dark inside, so hang a light in every room and along the corridors. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look", meta = (EditCondition = "bRoof"))
+	bool bLightsUnderRoof = true;
+
+	/** Brightness of each of those lights, in candelas. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look", meta = (ClampMin = "0.0", EditCondition = "bRoof && bLightsUnderRoof"))
+	float LightBrightness = 40.f;
+
+	// -------------------------------------------------------------- Player
+
+	/**
+	 * When the game starts, give the player a walking character standing on the start tile.
+	 * A player that is already a Character (for example from your own game mode) is left alone.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Player")
+	bool bUseMazeCharacter = true;
+
+	/** The character the player is given. Change it to use your own character Blueprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Player", meta = (EditCondition = "bUseMazeCharacter"))
+	TSubclassOf<ACharacter> PlayerCharacterClass;
+
+	/** Put a player into a walking character on the start tile now. Returns the new character, or nothing if the player already had one. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Player")
+	ACharacter* GivePlayerMazeCharacter(APlayerController* Player);
+
+	// ----------------------------------------------------------------- Map
+
+	/** When the game starts, put an overhead map of this level on screen. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Map")
+	bool bShowMap = true;
+
+	/** The map widget to use. Change it to a Widget Blueprint based on Maze Map Widget to restyle the map. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Map", meta = (EditCondition = "bShowMap"))
+	TSubclassOf<UMazeMapWidget> MapWidgetClass;
+
+	/** 0 shows the whole level on the map. Any other number zooms in to that many tiles across, centred on the player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Map", meta = (ClampMin = "0.0", EditCondition = "bShowMap"))
+	float MapTilesVisible = 0.f;
+
+	UFUNCTION(BlueprintPure, Category = "Rooms|Map")
+	UMazeMapWidget* GetMapWidget() const { return MapWidget; }
+
+	/** Put this level's map on screen now (if it is not already there) and return it. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Map")
+	UMazeMapWidget* ShowMap();
+
+	// ------------------------------------------------------------- Markers
+
+	/** Show a coloured pad and beacon on the start tile and the end tile. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rooms|Markers")
+	bool bShowStartAndEndMarkers = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Markers", meta = (EditCondition = "bShowStartAndEndMarkers"))
+	FLinearColor StartMarkerColor = FLinearColor(0.1f, 0.9f, 0.2f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Markers", meta = (EditCondition = "bShowStartAndEndMarkers"))
+	FLinearColor EndMarkerColor = FLinearColor(1.f, 0.15f, 0.1f);
+
+	/** How tall the beacons are. Under a roof they stop at the ceiling. 0 leaves just the pads. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Markers", meta = (ClampMin = "0.0", EditCondition = "bShowStartAndEndMarkers"))
+	float MarkerBeaconHeight = 1000.f;
+
+	/** The material the markers are drawn with. It needs a colour parameter called "Color". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Markers", AdvancedDisplay)
+	TObjectPtr<UMaterialInterface> MarkerMaterial;
+
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Markers")
+	void SetShowStartAndEndMarkers(bool bShow);
+
+	// ---------------------------------------------------------- Generation
+
+	/** Build the level again from the current settings. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Rooms")
+	void GenerateLevel();
+
+	/** Pick a new random seed and build a new level. Switches Use Floor Plan off. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Rooms")
+	void RandomizeSeed();
+
+	/** The plan of the level. Empty until a level has been generated or loaded. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	URoomLayout* GetLayout() const { return Layout; }
+
+	/** Show a layout you built yourself. Call Finish Layout on it first. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms")
+	void SetLayout(URoomLayout* NewLayout);
+
+	/** The settings a generator is given. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	FRoomGenerationSettings GetGenerationSettings() const;
+
+#if WITH_EDITOR
+	/** Editor only: save this level as a new level made of ordinary static meshes, with doorway markers, a Player Start and lighting. */
+	UFUNCTION(CallInEditor, Category = "Rooms")
+	void BakeToLevel();
+
+	static FOnRoomLevelBakeRequested OnBakeRequested;
+#endif
+
+	// ------------------------------------------------------------- Queries
+
+	/** Where a player should spawn: standing on the start tile. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	FTransform GetPlayerStartTransform() const;
+
+	/** World location of the centre of a tile, at floor level. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	FVector GetTileWorldLocation(FIntPoint Tile) const;
+
+	/** The tile under a world location. Returns false if the location is outside the level. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	bool GetTileAtWorldLocation(FVector WorldLocation, FIntPoint& Tile) const;
+
+	/** World location of the middle of a room's floor. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	FVector GetRoomWorldLocation(int32 RoomId) const;
+
+	/** The number of the room at a world location, or -1 if it is in a corridor, a doorway or outside. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	int32 GetRoomAtWorldLocation(FVector WorldLocation) const;
+
+	// --------------------------------------------------------------- Doors
+
+	/** Every doorway in the level. Use Get Doorway Transform to find where one is in the world. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
+	TArray<FRoomDoorway> GetDoorways() const;
+
+	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
+	int32 GetNumDoorways() const;
+
+	/** Middle of a doorway at floor level, facing out of the room. This is where a door actor should be spawned. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
+	FTransform GetDoorwayTransform(int32 DoorwayIndex) const;
+
+	/** Size of a doorway's opening: X is the thickness of the wall, Y the width and Z the height. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
+	FVector GetDoorwaySize(int32 DoorwayIndex) const;
+
+	/** Remove any doors made from Door Class and make them again. This happens by itself when the game starts. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Doors")
+	void SpawnDoors();
+
+	/** The actors made from Door Class, in the same order as Get Doorways. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
+	TArray<AActor*> GetSpawnedDoors() const;
+
+	// ---------------------------------------------------------- Windows
+
+	/** Every window in the level. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Windows")
+	TArray<FRoomDoorway> GetWindows() const;
+
+	/** Middle of a window's wall at floor level, facing out of the room. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Windows")
+	FTransform GetWindowTransform(int32 WindowIndex) const;
+
+	// ------------------------------------------------ Pickups and enemies
+
+	/** The places marked P1, P2, ... and E1, E2, ... in the floor plan. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Spawning")
+	TArray<FRoomSpawnPoint> GetSpawnPoints() const;
+
+	/** World location of a spawn point, at floor level. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Spawning")
+	FVector GetSpawnPointWorldLocation(int32 SpawnPointIndex) const;
+
+	/** Remove the pickups and enemies made from the floor plan and make them again. This happens by itself when the game starts. */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Spawning")
+	void SpawnPickupsAndEnemies();
+
+	/** The pickups and enemies made from the floor plan that still exist. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Spawning")
+	TArray<AActor*> GetSpawnedPickupsAndEnemies() const;
+
+	// ------------------------------------------------------------- Visuals
+
+	/**
+	 * Builds the walls, floor and roof for a layout. Override this in a Blueprint to build your own look
+	 * (and do not call the parent function if you want to replace the default one completely).
+	 */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Rooms")
+	void BuildVisuals(URoomLayout* LayoutToShow);
+	virtual void BuildVisuals_Implementation(URoomLayout* LayoutToShow);
+
+	/** Removes the default walls, floor, roof and lights. Override to also remove anything your Build Visuals made. */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Rooms")
+	void ClearVisuals();
+	virtual void ClearVisuals_Implementation();
+
+	// -------------------------------------------------------------- Events
+
+	/** Fires when a level is ready: after Generate Level, a floor plan is loaded, or Set Layout. */
+	UPROPERTY(BlueprintAssignable, Category = "Rooms")
+	FOnRoomLevelGenerated OnLevelGenerated;
+
+	/** Blueprint event version of On Level Generated, for Blueprint classes based on Room Level Actor. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Rooms", meta = (DisplayName = "Level Generated"))
+	void ReceiveLevelGenerated(URoomLayout* FinishedLayout);
+
+	/** Fires for each door made from Door Class, so it can be set up (given a Key ID, for example). */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Rooms|Doors", meta = (DisplayName = "Door Spawned"))
+	void ReceiveDoorSpawned(AActor* Door, int32 DoorwayIndex, const FRoomDoorway& Doorway);
+
+	/** Fires for each pickup made from a P tile in the floor plan. Number is 1 for P1, 2 for P2 and so on. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Rooms|Spawning", meta = (DisplayName = "Pickup Spawned"))
+	void ReceivePickupSpawned(AActor* Pickup, int32 Number, FIntPoint Tile);
+
+	/** Fires for each enemy made from an E tile in the floor plan. Number is 1 for E1, 2 for E2 and so on. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Rooms|Spawning", meta = (DisplayName = "Enemy Spawned"))
+	void ReceiveEnemySpawned(AActor* Enemy, int32 Number, FIntPoint Tile);
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+protected:
+	virtual void BeginPlay() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<USceneComponent> SceneRoot;
+
+	/** Walls, and the pieces of wall above the doorways. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> WallInstances;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> FloorInstances;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> RoofInstances;
+
+	/** Invisible pieces that fill the window openings so the player cannot climb through. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> WindowBlockers;
+
+	/** Yellow discs that show where pickups will appear. Editor only: hidden when the game runs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> PickupMarkers;
+
+	/** Red posts that show where enemies will appear. Editor only: hidden when the game runs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> EnemyMarkers;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UStaticMeshComponent> StartMarkerPad;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UStaticMeshComponent> StartMarkerBeacon;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UStaticMeshComponent> EndMarkerPad;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TObjectPtr<UStaticMeshComponent> EndMarkerBeacon;
+
+private:
+	/** Make the layout from the floor plan or the generator, without touching the visuals. */
+	void BuildLayoutData();
+	void ShowLayout();
+	void UpdateMarkers();
+	void RemoveLights();
+	void RemoveDoors();
+public:
+	/** The wall thickness actually used: never more than a tile. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	float GetWallThickness() const;
+
+	/** Are the walls thinner than their tiles? */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	bool HasThinWalls() const;
+protected:
+	void RemovePickupsAndEnemies();
+	/** The floor plan to build from, or empty if rooms should be generated. */
+	FString GetFloorPlanSource() const;
+
+	/** A number that changes whenever a setting that affects the layout changes. */
+	uint32 GetLayoutSettingsHash() const;
+
+	void GivePlayersMazeCharacters();
+	int32 PlayerSwapAttemptsLeft = 0;
+	FTimerHandle PlayerSwapTimer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URoomLayout> Layout;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMazeMapWidget> MapWidget;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPointLightComponent>> RoofLights;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> SpawnedDoors;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> SpawnedPickupsAndEnemies;
+
+	/** The settings the current layout was made from, so moving the actor does not rebuild it. */
+	uint32 LayoutSettingsHash = 0;
+	bool bLayoutFromSettings = false;
+};

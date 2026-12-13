@@ -17,8 +17,8 @@ public:
 	AMazeGameMode();
 
 	/**
-	 * Start the player in the start cell of the first Maze Actor in the level.
-	 * If the level has no Maze Actor (for example a baked maze level), the Player Start is used as normal.
+	 * Start the player in the start cell of the first Maze Actor (or Room Level Actor) in the level.
+	 * If the level has neither (for example a baked level), the Player Start is used as normal.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze")
 	bool bSpawnPlayerAtMazeStart = true;

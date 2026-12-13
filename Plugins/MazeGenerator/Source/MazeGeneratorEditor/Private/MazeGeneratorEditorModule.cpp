@@ -3,6 +3,9 @@
 #include "Maze/MazeActor.h"
 #include "Maze/MazeGrid.h"
 #include "Maze/MazeLibrary.h"
+#include "Rooms/RoomLevelActor.h"
+#include "Rooms/RoomLayout.h"
+#include "Rooms/RoomFloorPlan.h"
 
 #include "Editor.h"
 #include "FileHelpers.h"
@@ -37,14 +40,23 @@
 class FMazeActorDetails : public IDetailCustomization
 {
 public:
+	explicit FMazeActorDetails(const TCHAR* InCategory) : Category(InCategory) {}
+
 	static TSharedRef<IDetailCustomization> MakeInstance()
 	{
-		return MakeShared<FMazeActorDetails>();
+		return MakeShared<FMazeActorDetails>(TEXT("Maze"));
+	}
+
+	/** The same thing for a Room Level actor, whose settings are under Rooms. */
+	static TSharedRef<IDetailCustomization> MakeRoomsInstance()
+	{
+		return MakeShared<FMazeActorDetails>(TEXT("Rooms"));
 	}
 
 	virtual void CustomizeDetails(IDetailLayoutBuilder& DetailBuilder) override
 	{
-		DetailBuilder.SortCategories([](const TMap<FName, IDetailCategoryBuilder*>& Categories)
+		const FString Main = Category;
+		DetailBuilder.SortCategories([Main](const TMap<FName, IDetailCategoryBuilder*>& Categories)
 		{
 			// Transform stays first. Everything else moves down to make room for the Maze sections.
 			static const FName TransformName("TransformCommon");
@@ -66,11 +78,11 @@ public:
 				{
 					continue;
 				}
-				if (Name == TEXT("Maze"))
+				if (Name == Main)
 				{
 					Pair.Value->SetSortOrder(TransformOrder + 1);
 				}
-				else if (Name.StartsWith(TEXT("Maze|")))
+				else if (Name.StartsWith(Main + TEXT("|")))
 				{
 					Pair.Value->SetSortOrder(++NextMazeOrder);
 				}
@@ -81,6 +93,9 @@ public:
 			}
 		});
 	}
+
+private:
+	FString Category;
 };
 
 class FMazeGeneratorEditorModule : public IModuleInterface
@@ -94,8 +109,12 @@ public:
 
 		// Show the Maze settings under the General filter button as well as All.
 		PropertyModule.FindOrCreateSection(AMazeActor::StaticClass()->GetFName(), "General", LOCTEXT("General", "General"))->AddCategory("Maze");
+		PropertyModule.RegisterCustomClassLayout(ARoomLevelActor::StaticClass()->GetFName(),
+			FOnGetDetailCustomizationInstance::CreateStatic(&FMazeActorDetails::MakeRoomsInstance));
+		PropertyModule.FindOrCreateSection(ARoomLevelActor::StaticClass()->GetFName(), "General", LOCTEXT("General", "General"))->AddCategory("Rooms");
 		PropertyModule.NotifyCustomizationModuleChanged();
 
+		RoomBakeHandle = ARoomLevelActor::OnBakeRequested.AddRaw(this, &FMazeGeneratorEditorModule::BakeRoomActorWithDialog);
 		BakeHandle = AMazeActor::OnBakeRequested.AddRaw(this, &FMazeGeneratorEditorModule::BakeActorWithDialog);
 
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FMazeGeneratorEditorModule::RegisterMenus));
@@ -115,9 +134,11 @@ public:
 			if (UObjectInitialized())
 			{
 				PropertyModule->UnregisterCustomClassLayout(AMazeActor::StaticClass()->GetFName());
+				PropertyModule->UnregisterCustomClassLayout(ARoomLevelActor::StaticClass()->GetFName());
 			}
 		}
 		AMazeActor::OnBakeRequested.Remove(BakeHandle);
+		ARoomLevelActor::OnBakeRequested.Remove(RoomBakeHandle);
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 	}
@@ -143,11 +164,11 @@ private:
 	}
 
 	/** Ask where to create the level. Returns an empty string if the user cancels. */
-	static FString AskForLevelPath(const FString& SuggestedName)
+	static FString AskForLevelPath(const FString& SuggestedName, const TCHAR* Folder = TEXT("/Game/Mazes"))
 	{
 		FSaveAssetDialogConfig Config;
-		Config.DialogTitleOverride = LOCTEXT("SaveLevelTitle", "Save Maze Level As");
-		Config.DefaultPath = TEXT("/Game/Mazes");
+		Config.DialogTitleOverride = LOCTEXT("SaveLevelTitle", "Save Level As");
+		Config.DefaultPath = Folder;
 		Config.DefaultAssetName = SuggestedName;
 		Config.AssetClassNames.Add(UWorld::StaticClass()->GetClassPathName());
 		Config.ExistingAssetPolicy = ESaveAssetDialogExistingAssetPolicy::Disallow;
@@ -161,7 +182,7 @@ private:
 	{
 		if (bSuccess)
 		{
-			FNotificationInfo Info(FText::Format(LOCTEXT("BakeDone", "Maze level created: {0}"), FText::FromString(LevelPath)));
+			FNotificationInfo Info(FText::Format(LOCTEXT("BakeDone", "Level created: {0}"), FText::FromString(LevelPath)));
 			Info.ExpireDuration = 6.f;
 			FSlateNotificationManager::Get().AddNotification(Info);
 		}
@@ -258,6 +279,72 @@ private:
 		ReportResult(MazeLevelBaker::BakeToNewLevel(Params, LevelPath, Error), LevelPath, Error);
 	}
 
+	/** The Bake To Level button on a Room Level actor. */
+	void BakeRoomActorWithDialog(ARoomLevelActor* Actor)
+	{
+		if (!Actor || !Actor->GetLayout())
+		{
+			return;
+		}
+
+		// Copy everything out of the actor first: saving and switching level can destroy it.
+		TStrongObjectPtr<URoomLayout> Layout(NewObject<URoomLayout>(GetTransientPackage()));
+		Layout->CopyFrom(Actor->GetLayout());
+		TStrongObjectPtr<UStaticMesh> WallMesh(Actor->WallMesh);
+		TStrongObjectPtr<UStaticMesh> FloorMesh(Actor->FloorMesh);
+		TStrongObjectPtr<UMaterialInterface> WallMaterial(Actor->WallMaterial);
+		TStrongObjectPtr<UMaterialInterface> FloorMaterial(Actor->FloorMaterial);
+		TStrongObjectPtr<UMaterialInterface> RoofMaterial(Actor->RoofMaterial);
+		TStrongObjectPtr<UMaterialInterface> MarkerMaterial(Actor->MarkerMaterial);
+		TStrongObjectPtr<UClass> DoorClass(Actor->DoorClass.Get());
+
+		FRoomBakeParams Params;
+		Params.Layout = Layout.Get();
+		Params.TileSize = Actor->TileSize;
+		Params.WallHeight = Actor->WallHeight;
+		Params.DoorHeight = Actor->DoorHeight;
+		Params.bRoof = Actor->bRoof;
+		Params.bLightsUnderRoof = Actor->bLightsUnderRoof;
+		Params.LightBrightness = Actor->LightBrightness;
+		Params.WallMesh = WallMesh.Get();
+		Params.FloorMesh = FloorMesh.Get();
+		Params.WallMaterial = WallMaterial.Get();
+		Params.FloorMaterial = FloorMaterial.Get();
+		Params.RoofMaterial = RoofMaterial.Get();
+		Params.DoorClass = DoorClass.Get();
+		Params.WallThickness = Actor->GetWallThickness();
+		Params.WindowBottom = Actor->WindowBottom;
+		Params.WindowTop = Actor->WindowTop;
+		Params.bBlockWindows = Actor->bBlockWindows;
+		// Keep the classes alive while the level is switched.
+		TArray<TStrongObjectPtr<UClass>> SpawnClasses;
+		for (const TSubclassOf<AActor>& Class : Actor->PickupClasses)
+		{
+			SpawnClasses.Emplace(Class.Get());
+			Params.PickupClasses.Add(Class.Get());
+		}
+		for (const TSubclassOf<AActor>& Class : Actor->EnemyClasses)
+		{
+			SpawnClasses.Emplace(Class.Get());
+			Params.EnemyClasses.Add(Class.Get());
+		}
+		Params.bMarkers = Actor->bShowStartAndEndMarkers;
+		Params.StartMarkerColor = Actor->StartMarkerColor;
+		Params.EndMarkerColor = Actor->EndMarkerColor;
+		Params.MarkerBeaconHeight = Actor->MarkerBeaconHeight;
+		Params.MarkerMaterial = MarkerMaterial.Get();
+
+		const FString Suggested = Actor->FloorPlan ? (TEXT("Rooms_") + Actor->FloorPlan->GetName()) : Actor->bUseFloorPlan ? FString(TEXT("Rooms_FloorPlan")) : FString::Printf(TEXT("Rooms_%d_%d"), Layout->GetNumRooms(), Actor->Seed);
+		const FString LevelPath = AskForLevelPath(Suggested, TEXT("/Game/Rooms"));
+		if (LevelPath.IsEmpty() || !ConfirmLeaveCurrentLevel())
+		{
+			return;
+		}
+
+		FText Error;
+		ReportResult(MazeLevelBaker::BakeRoomsToNewLevel(Params, LevelPath, Error), LevelPath, Error);
+	}
+
 	/** Console: Maze.ImportAsLevel <maze file> <level path>. No dialogs, so it also works from scripts. */
 	void ImportAsLevelCommand(const TArray<FString>& Args)
 	{
@@ -287,6 +374,7 @@ private:
 	}
 
 	FDelegateHandle BakeHandle;
+	FDelegateHandle RoomBakeHandle;
 	TUniquePtr<FAutoConsoleCommand> ImportCommand;
 };
 

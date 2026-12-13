@@ -6,6 +6,8 @@
 
 class AMazeActor;
 class UMazeGrid;
+class URoomLayout;
+class ARoomLevelActor;
 
 UENUM(BlueprintType)
 enum class EMazeMapCorner : uint8
@@ -18,7 +20,7 @@ enum class EMazeMapCorner : uint8
 };
 
 /**
- * An overhead map of a maze, drawn on screen.
+ * An overhead map of a maze or a room level, drawn on screen.
  *
  * It shows the walls, the player (an arrow pointing the way they face), the start and end cells,
  * and any actor that has the tag "show_on_map".
@@ -43,6 +45,10 @@ public:
 	/** The maze to show. Leave empty to use the first maze found in the level. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map", meta = (ExposeOnSpawn = "true"))
 	TObjectPtr<AMazeActor> Maze;
+
+	/** A room level to show instead of a maze. Leave both empty to use the first maze or room level found in the level. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map", meta = (ExposeOnSpawn = "true"))
+	TObjectPtr<ARoomLevelActor> RoomLevel;
 
 	/** Width and height of the map in screen units. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map", meta = (ClampMin = "50.0", ExposeOnSpawn = "true"))
@@ -109,24 +115,35 @@ protected:
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
 private:
-	/** Where the maze layout comes from: a Maze Actor, or the data left behind in a baked level. */
+	/** Where the layout comes from: a Maze Actor, a Room Level Actor, or the data left behind in a baked level. */
 	struct FSource
 	{
+		/** One of these two is set. */
 		const UMazeGrid* Grid = nullptr;
+		const URoomLayout* Layout = nullptr;
 		FTransform Transform;
 		float CellSize = 400.f;
+		/** Size of the layout in cells (or tiles), and where its start and end are. */
+		FIntPoint Size = FIntPoint::ZeroValue;
+		FIntPoint Start = FIntPoint::ZeroValue;
+		FIntPoint End = FIntPoint::ZeroValue;
+		/** Changes whenever the walls change. */
+		int32 Revision = 0;
+		/** Room levels only: walls are drawn as one line through the middle of the wall tiles. */
+		bool bThinWalls = false;
 	};
 	bool FindSource(FSource& OutSource) const;
 
-	/** Rebuild the list of wall lines if the maze has changed since it was last built. */
-	void UpdateWallLines(const UMazeGrid* Grid) const;
+	/** Rebuild the list of wall lines if the layout has changed since it was last built. */
+	void UpdateWallLines(const FSource& Source) const;
 	void UpdateTaggedActors() const;
 
 	// Cached between frames. Painting is const, so these are mutable.
 	mutable TWeakObjectPtr<AActor> CachedSourceActor;
 	mutable double NextSourceSearchTime = 0.0;
-	mutable TWeakObjectPtr<const UMazeGrid> CachedGrid;
+	mutable TWeakObjectPtr<const UObject> CachedGrid;
 	mutable int32 CachedPassages = -1;
+	mutable bool bCachedThinWalls = false;
 	mutable FIntPoint CachedSize = FIntPoint::ZeroValue;
 	/** Pairs of points in cell units: [0] to [1], [2] to [3], and so on. */
 	mutable TArray<FVector2f> WallLines;

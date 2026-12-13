@@ -1,0 +1,949 @@
+#include "Rooms/RoomLevelActor.h"
+#include "Rooms/RoomLayout.h"
+#include "Rooms/RoomLayoutGenerator.h"
+#include "Rooms/RoomFloorPlan.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Maze/MazeTypes.h"
+#include "Maze/MazeLibrary.h"
+#include "Maze/MazeMarker.h"
+#include "Player/MazeCharacter.h"
+#include "Map/MazeMapWidget.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Character.h"
+#include "Engine/World.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "TimerManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "UObject/ConstructorHelpers.h"
+
+#if WITH_EDITOR
+FOnRoomLevelBakeRequested ARoomLevelActor::OnBakeRequested;
+#endif
+
+namespace
+{
+	const float RoofThickness = 20.f;
+	const int32 CorridorLightSpacing = 6;
+	const int32 MaxRoofLights = 200;
+}
+
+ARoomLevelActor::ARoomLevelActor()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+#if WITH_EDITORONLY_DATA
+	// Always loaded in World Partition levels, so the game mode and Level Blueprint can find it.
+	bIsSpatiallyLoaded = false;
+#endif
+
+	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+	SetRootComponent(SceneRoot);
+
+	WallInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("WallInstances"));
+	WallInstances->SetupAttachment(SceneRoot);
+
+	FloorInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("FloorInstances"));
+	FloorInstances->SetupAttachment(SceneRoot);
+
+	RoofInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RoofInstances"));
+	RoofInstances->SetupAttachment(SceneRoot);
+
+	// Fills the window openings. Never drawn, but it still blocks.
+	WindowBlockers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("WindowBlockers"));
+	WindowBlockers->SetupAttachment(SceneRoot);
+	WindowBlockers->SetVisibility(false);
+	WindowBlockers->SetCastShadow(false);
+
+	// Where pickups and enemies will appear. Shown in the editor only.
+	PickupMarkers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("PickupMarkers"));
+	PickupMarkers->SetupAttachment(SceneRoot);
+	AMazeMarker::SetupMarkerComponent(PickupMarkers);
+	PickupMarkers->SetHiddenInGame(true);
+	EnemyMarkers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("EnemyMarkers"));
+	EnemyMarkers->SetupAttachment(SceneRoot);
+	AMazeMarker::SetupMarkerComponent(EnemyMarkers);
+	EnemyMarkers->SetHiddenInGame(true);
+
+	const auto MakeMarkerPart = [this](const TCHAR* Name)
+	{
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(SceneRoot);
+		AMazeMarker::SetupMarkerComponent(Part);
+		return Part;
+	};
+	StartMarkerPad = MakeMarkerPart(TEXT("StartMarkerPad"));
+	StartMarkerBeacon = MakeMarkerPart(TEXT("StartMarkerBeacon"));
+	EndMarkerPad = MakeMarkerPart(TEXT("EndMarkerPad"));
+	EndMarkerBeacon = MakeMarkerPart(TEXT("EndMarkerBeacon"));
+	MarkerMaterial = AMazeMarker::FindDefaultMarkerMaterial();
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (CubeMesh.Succeeded())
+	{
+		WallMesh = CubeMesh.Object;
+		FloorMesh = CubeMesh.Object;
+	}
+
+	Generator = URoomLayoutGenerator_Scatter::StaticClass();
+	PlayerCharacterClass = AMazeCharacter::StaticClass();
+	MapWidgetClass = UMazeMapWidget::StaticClass();
+}
+
+void ARoomLevelActor::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	if (!bGenerateAutomatically)
+	{
+		UpdateMarkers();
+		return;
+	}
+
+	// Moving the actor runs this again. Only work the layout out again if a setting it depends on changed.
+	if (!Layout || !bLayoutFromSettings || LayoutSettingsHash != GetLayoutSettingsHash())
+	{
+		BuildLayoutData();
+	}
+	ShowLayout();
+	ReceiveLevelGenerated(Layout);
+	OnLevelGenerated.Broadcast(Layout);
+}
+
+void ARoomLevelActor::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// The layout is not saved with the level, so it is worked out again when the game starts.
+	// The same settings give the same layout, so it matches the walls already there.
+	// The roof lights are not saved either, so the visuals are always built again here.
+	if (bGenerateAutomatically)
+	{
+		if (!Layout)
+		{
+			BuildLayoutData();
+		}
+		ShowLayout();
+		ReceiveLevelGenerated(Layout);
+		OnLevelGenerated.Broadcast(Layout);
+	}
+	SpawnDoors();
+	SpawnPickupsAndEnemies();
+
+	if (bShowMap)
+	{
+		ShowMap();
+	}
+
+	if (bUseMazeCharacter && HasAuthority())
+	{
+		// A player's pawn can arrive a moment after the level starts, so keep checking for a few seconds.
+		PlayerSwapAttemptsLeft = 30;
+		GivePlayersMazeCharacters();
+	}
+}
+
+// -------------------------------------------------------------- Generation
+
+FRoomGenerationSettings ARoomLevelActor::GetGenerationSettings() const
+{
+	FRoomGenerationSettings Settings;
+	Settings.NumberOfRooms = NumberOfRooms;
+	Settings.MinRoomSize = MinRoomSize;
+	Settings.MaxRoomSize = MaxRoomSize;
+	Settings.CorridorWidth = CorridorWidth;
+	Settings.DoorWidth = DoorWidth;
+	Settings.ExtraConnections = ExtraConnections;
+	return Settings;
+}
+
+uint32 ARoomLevelActor::GetLayoutSettingsHash() const
+{
+	uint32 Hash = GetTypeHash(NumberOfRooms);
+	Hash = HashCombine(Hash, GetTypeHash(MinRoomSize));
+	Hash = HashCombine(Hash, GetTypeHash(MaxRoomSize));
+	Hash = HashCombine(Hash, GetTypeHash(Seed));
+	Hash = HashCombine(Hash, GetTypeHash(CorridorWidth));
+	Hash = HashCombine(Hash, GetTypeHash(DoorWidth));
+	Hash = HashCombine(Hash, GetTypeHash(ExtraConnections));
+	Hash = HashCombine(Hash, GetTypeHash(Generator.Get()));
+	Hash = HashCombine(Hash, GetTypeHash(bUseFloorPlan));
+	Hash = HashCombine(Hash, GetTypeHash(FloorPlan.Get()));
+	// The whole text, compared exactly: p1 and P1 mean the same but a changed plan must never be missed.
+	const FString Source = GetFloorPlanSource();
+	Hash = HashCombine(Hash, FCrc::StrCrc32(*Source));
+	return Hash;
+}
+
+FString ARoomLevelActor::GetFloorPlanSource() const
+{
+	if (FloorPlan)
+	{
+		return FloorPlan->Text;
+	}
+	return bUseFloorPlan ? FloorPlanText : FString();
+}
+
+void ARoomLevelActor::BuildLayoutData()
+{
+	Layout = NewObject<URoomLayout>(this, NAME_None, RF_Transient);
+	FloorPlanProblem.Reset();
+	LayoutSettingsHash = GetLayoutSettingsHash();
+	bLayoutFromSettings = true;
+
+	if (FloorPlan || bUseFloorPlan)
+	{
+		FString Error;
+		const FString Source = GetFloorPlanSource();
+		if (Source.TrimStartAndEnd().IsEmpty())
+		{
+			FloorPlanProblem = FloorPlan
+				? TEXT("The Floor Plan asset is empty. A generated level is shown instead.")
+				: TEXT("Use Floor Plan is ticked but Floor Plan Text is empty. A generated level is shown instead.");
+		}
+		else if (Layout->FromFloorPlanText(Source, Error))
+		{
+			if (!Layout->IsFullyConnected())
+			{
+				FloorPlanProblem = TEXT("Part of the floor plan cannot be reached from the rest. Look for a missing doorway (D).");
+			}
+			return;
+		}
+		else
+		{
+			FloorPlanProblem = Error + TEXT(" A generated level is shown instead.");
+		}
+		UE_LOG(LogMaze, Warning, TEXT("%s: %s"), *GetName(), *FloorPlanProblem);
+	}
+
+	const TSubclassOf<URoomLayoutGenerator> GeneratorClass = (Generator && !Generator->HasAnyClassFlags(CLASS_Abstract))
+		? Generator : TSubclassOf<URoomLayoutGenerator>(URoomLayoutGenerator_Scatter::StaticClass());
+	if (!URoomLayoutGenerator::GenerateRoomLayout(Layout, GeneratorClass, GetGenerationSettings(), Seed))
+	{
+		UE_LOG(LogMaze, Warning, TEXT("%s: the generator %s made a level with no floor, or with parts that cannot be reached."), *GetName(), *GeneratorClass->GetName());
+	}
+}
+
+void ARoomLevelActor::GenerateLevel()
+{
+	BuildLayoutData();
+	ShowLayout();
+	ReceiveLevelGenerated(Layout);
+	OnLevelGenerated.Broadcast(Layout);
+}
+
+void ARoomLevelActor::RandomizeSeed()
+{
+	Modify();
+	bUseFloorPlan = false;
+	FloorPlan = nullptr;
+	Seed = FMath::RandRange(0, MAX_int32 - 1);
+	GenerateLevel();
+}
+
+void ARoomLevelActor::SetLayout(URoomLayout* NewLayout)
+{
+	if (!NewLayout)
+	{
+		return;
+	}
+	Layout = NewLayout;
+	// Stop the level being rebuilt from the settings, which would throw this layout away.
+	bGenerateAutomatically = false;
+	bLayoutFromSettings = false;
+	ShowLayout();
+	ReceiveLevelGenerated(Layout);
+	OnLevelGenerated.Broadcast(Layout);
+}
+
+void ARoomLevelActor::ShowLayout()
+{
+	ClearVisuals();
+	if (Layout)
+	{
+		BuildVisuals(Layout);
+	}
+	UpdateMarkers();
+	if (HasActorBegunPlay())
+	{
+		SpawnDoors();
+		SpawnPickupsAndEnemies();
+	}
+}
+
+#if WITH_EDITOR
+void ARoomLevelActor::BakeToLevel()
+{
+	if (!Layout)
+	{
+		GenerateLevel();
+	}
+	OnBakeRequested.Broadcast(this);
+}
+#endif
+
+// -------------------------------------------------------------- Floor plan
+
+FString ARoomLevelActor::GetFloorPlanFilePath(const FString& FileName)
+{
+	FString Path = FileName;
+	Path.TrimStartAndEndInline();
+	if (Path.IsEmpty())
+	{
+		Path = TEXT("FloorPlan");
+	}
+	if (FPaths::GetExtension(Path).IsEmpty())
+	{
+		Path += TEXT(".csv");
+	}
+	// A plain name or sub-folder such as "MyPlan" or "Week3/MyPlan" goes into Saved/Rooms.
+	// Paths from Unreal's own directory nodes start with "../" and are already complete.
+	FPaths::NormalizeFilename(Path);
+	if (FPaths::IsRelative(Path) && !Path.StartsWith(TEXT("../")) && !Path.StartsWith(TEXT("./")))
+	{
+		Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Rooms"), Path);
+	}
+	return FPaths::ConvertRelativePathToFull(Path);
+}
+
+bool ARoomLevelActor::BuildFromFloorPlanText(const FString& Text)
+{
+	// Try it on a spare layout first, so a mistake in the plan leaves the level as it was.
+	URoomLayout* Trial = NewObject<URoomLayout>(this, NAME_None, RF_Transient);
+	FString Error;
+	if (!Trial->FromFloorPlanText(Text, Error))
+	{
+		FloorPlanProblem = Error;
+		UE_LOG(LogMaze, Warning, TEXT("%s: %s"), *GetName(), *Error);
+		return false;
+	}
+
+	FloorPlanText = Text;
+	bUseFloorPlan = true;
+	FloorPlan = nullptr;   // An asset would win over the text.
+	GenerateLevel();
+	return true;
+}
+
+bool ARoomLevelActor::LoadFloorPlan(const FString& FileName)
+{
+	const FString Path = GetFloorPlanFilePath(FileName);
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		FloorPlanProblem = FString::Printf(TEXT("Could not read the floor plan file %s"), *Path);
+		UE_LOG(LogMaze, Warning, TEXT("%s: %s"), *GetName(), *FloorPlanProblem);
+		return false;
+	}
+	return BuildFromFloorPlanText(Text);
+}
+
+bool ARoomLevelActor::ExportFloorPlan(const FString& FileName, FString& FullPath)
+{
+	if (!Layout)
+	{
+		GenerateLevel();
+	}
+	FullPath = GetFloorPlanFilePath(FileName);
+	const bool bPlainText = FPaths::GetExtension(FullPath).Equals(TEXT("txt"), ESearchCase::IgnoreCase);
+	if (!Layout || !FFileHelper::SaveStringToFile(bPlainText ? Layout->ToFloorPlanText() : Layout->ToFloorPlanCsv(), *FullPath))
+	{
+		UE_LOG(LogMaze, Warning, TEXT("%s: could not write the floor plan to %s"), *GetName(), *FullPath);
+		return false;
+	}
+	UE_LOG(LogMaze, Log, TEXT("%s: floor plan written to %s"), *GetName(), *FullPath);
+	return true;
+}
+
+void ARoomLevelActor::LoadFloorPlanFile()
+{
+	if (FloorPlanFile.FilePath.IsEmpty())
+	{
+		FloorPlanProblem = TEXT("Choose a Floor Plan File first, using the ... button next to it.");
+		return;
+	}
+
+	// The file picker may give a path relative to the project or its Content folder.
+	FString Path = FloorPlanFile.FilePath;
+	const FString Candidates[] = {
+		Path,
+		FPaths::Combine(FPaths::ProjectDir(), Path),
+		FPaths::Combine(FPaths::ProjectContentDir(), Path),
+		GetFloorPlanFilePath(Path)
+	};
+	for (const FString& Candidate : Candidates)
+	{
+		if (IFileManager::Get().FileExists(*Candidate))
+		{
+			Path = FPaths::ConvertRelativePathToFull(Candidate);
+			break;
+		}
+	}
+
+	Modify();
+	LoadFloorPlan(Path);
+}
+
+void ARoomLevelActor::ExportFloorPlanFile()
+{
+	FString FullPath;
+	const FString Name = FloorPlanFile.FilePath.IsEmpty() ? FString::Printf(TEXT("RoomLevel_%d.csv"), Seed) : FloorPlanFile.FilePath;
+	if (ExportFloorPlan(Name, FullPath) && FloorPlanFile.FilePath.IsEmpty())
+	{
+		// Show where it went.
+		Modify();
+		FloorPlanFile.FilePath = FullPath;
+	}
+}
+
+// ----------------------------------------------------------------- Visuals
+
+void ARoomLevelActor::RemoveLights()
+{
+	for (UPointLightComponent* Light : RoofLights)
+	{
+		if (IsValid(Light))
+		{
+			Light->DestroyComponent();
+		}
+	}
+	RoofLights.Reset();
+}
+
+void ARoomLevelActor::ClearVisuals_Implementation()
+{
+	for (UInstancedStaticMeshComponent* Instances : { WallInstances.Get(), FloorInstances.Get(), RoofInstances.Get(), WindowBlockers.Get(), PickupMarkers.Get(), EnemyMarkers.Get() })
+	{
+		if (Instances)
+		{
+			Instances->ClearInstances();
+		}
+	}
+	RemoveLights();
+}
+
+float ARoomLevelActor::GetWallThickness() const
+{
+	return FMath::Clamp(WallThickness, FMath::Min(1.f, TileSize), TileSize);
+}
+
+bool ARoomLevelActor::HasThinWalls() const
+{
+	return GetWallThickness() < TileSize - 0.01f;
+}
+
+void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
+{
+	if (!LayoutToShow || !WallInstances || !FloorInstances || !RoofInstances)
+	{
+		return;
+	}
+
+	// Neighbouring tiles are joined into long boxes, so a whole level is only a few hundred pieces.
+	const auto BoxTransform = [this](const UStaticMesh* Mesh, const FRoomRect& Rect, float Bottom, float BoxHeight)
+	{
+		const FVector Centre = URoomLayout::RectToLocalLocation(Rect, TileSize) + FVector(0.0, 0.0, Bottom);
+		return UMazeLibrary::FitMeshToBox(Mesh, FVector(Rect.Size.X * TileSize, Rect.Size.Y * TileSize, BoxHeight), Centre, FRotator::ZeroRotator);
+	};
+
+	// The piece of wall that fills part of a doorway or window, from Bottom upwards.
+	const bool bThinWalls = HasThinWalls();
+	const float Thickness = GetWallThickness();
+	const auto OpeningTransform = [this, Thickness](const UStaticMesh* Mesh, const FRoomDoorway& Opening, float Bottom, float BoxHeight)
+	{
+		const FVector Centre = URoomLayout::DoorwayToLocalLocation(Opening, TileSize) + FVector(0.0, 0.0, Bottom);
+		const FVector Size = URoomLayout::GetOpeningLocalSize(Opening, TileSize, Thickness) + FVector(0.0, 0.0, BoxHeight);
+		return UMazeLibrary::FitMeshToBox(Mesh, Size, Centre, FRotator::ZeroRotator);
+	};
+
+	WallInstances->SetStaticMesh(WallMesh);
+	WallInstances->SetMaterial(0, WallMaterial);
+	if (WallMesh)
+	{
+		TArray<FTransform> Transforms;
+		if (bThinWalls)
+		{
+			for (const FBox2D& Box : LayoutToShow->GetThinWallBoxes(Thickness / TileSize))
+			{
+				const FVector2D Middle = Box.GetCenter() * TileSize;
+				const FVector2D Size = Box.GetSize() * TileSize;
+				Transforms.Add(UMazeLibrary::FitMeshToBox(WallMesh, FVector(Size.X, Size.Y, WallHeight), FVector(Middle.X, Middle.Y, 0.0), FRotator::ZeroRotator));
+			}
+		}
+		else
+		{
+			for (const FRoomRect& Rect : LayoutToShow->GetWallRects())
+			{
+				Transforms.Add(BoxTransform(WallMesh, Rect, 0.f, WallHeight));
+			}
+		}
+
+		// The wall carries on above each doorway.
+		if (DoorHeight > 0.f && DoorHeight < WallHeight)
+		{
+			for (const FRoomDoorway& Doorway : LayoutToShow->GetDoorways())
+			{
+				Transforms.Add(OpeningTransform(WallMesh, Doorway, DoorHeight, WallHeight - DoorHeight));
+			}
+		}
+
+		// Windows: wall below the opening and wall above it.
+		const float OpeningBottom = FMath::Clamp(WindowBottom, 0.f, WallHeight);
+		const float OpeningTop = FMath::Clamp(WindowTop, OpeningBottom, WallHeight);
+		TArray<FTransform> Blockers;
+		for (const FRoomDoorway& Window : LayoutToShow->GetWindows())
+		{
+			if (OpeningBottom > 0.f)
+			{
+				Transforms.Add(OpeningTransform(WallMesh, Window, 0.f, OpeningBottom));
+			}
+			if (OpeningTop < WallHeight)
+			{
+				Transforms.Add(OpeningTransform(WallMesh, Window, OpeningTop, WallHeight - OpeningTop));
+			}
+			if (OpeningTop > OpeningBottom)
+			{
+				Blockers.Add(OpeningTransform(WallMesh, Window, OpeningBottom, OpeningTop - OpeningBottom));
+			}
+		}
+		WallInstances->AddInstances(Transforms, false);
+
+		if (WindowBlockers)
+		{
+			WindowBlockers->SetStaticMesh(WallMesh);
+			if (bBlockWindows)
+			{
+				WindowBlockers->AddInstances(Blockers, false);
+			}
+		}
+	}
+
+	// Markers for where pickups and enemies will appear when the game starts.
+	if (PickupMarkers && EnemyMarkers)
+	{
+		const auto Colour = [this](UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
+		{
+			if (MarkerMaterial)
+			{
+				UMaterialInstanceDynamic* Dynamic = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+				if (!Dynamic || Dynamic->Parent != MarkerMaterial)
+				{
+					Dynamic = UMaterialInstanceDynamic::Create(MarkerMaterial, Component);
+					Component->SetMaterial(0, Dynamic);
+				}
+				Dynamic->SetVectorParameterValue(TEXT("Color"), Color);
+			}
+		};
+		Colour(PickupMarkers, FLinearColor(1.f, 0.8f, 0.05f));
+		Colour(EnemyMarkers, FLinearColor(0.9f, 0.05f, 0.05f));
+
+		const float Across = FMath::Min(TileSize * 0.6f, 60.f);
+		for (const FRoomSpawnPoint& Point : LayoutToShow->GetSpawnPoints())
+		{
+			const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
+			UInstancedStaticMeshComponent* Component = bPickup ? PickupMarkers.Get() : EnemyMarkers.Get();
+			Component->AddInstance(UMazeLibrary::FitMeshToBox(Component->GetStaticMesh(), FVector(Across, Across, bPickup ? 15.f : 180.f),
+				URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator));
+		}
+	}
+
+	FloorInstances->SetStaticMesh(FloorMesh);
+	FloorInstances->SetMaterial(0, FloorMaterial);
+	RoofInstances->SetStaticMesh(FloorMesh);
+	RoofInstances->SetMaterial(0, RoofMaterial ? RoofMaterial.Get() : FloorMaterial.Get());
+	if (FloorMesh)
+	{
+		TArray<FTransform> Transforms;
+		// Thin walls leave room beside them, so the floor carries on under the wall tiles.
+		for (const FRoomRect& Rect : bThinWalls ? LayoutToShow->GetRoofRects() : LayoutToShow->GetFloorRects())
+		{
+			Transforms.Add(BoxTransform(FloorMesh, Rect, -UMazeLibrary::FloorThickness, UMazeLibrary::FloorThickness));
+		}
+		FloorInstances->AddInstances(Transforms, false);
+
+		if (bRoof)
+		{
+			Transforms.Reset();
+			for (const FRoomRect& Rect : LayoutToShow->GetRoofRects())
+			{
+				Transforms.Add(BoxTransform(FloorMesh, Rect, WallHeight, RoofThickness));
+			}
+			RoofInstances->AddInstances(Transforms, false);
+		}
+	}
+
+	if (bRoof && bLightsUnderRoof && LightBrightness > 0.f)
+	{
+		const TArray<FIntPoint> LightTiles = LayoutToShow->GetLightTiles(CorridorLightSpacing);
+		const TArray<FRoomArea>& Rooms = LayoutToShow->GetRooms();
+		for (int32 Index = 0; Index < LightTiles.Num() && Index < MaxRoofLights; ++Index)
+		{
+			// The first lights are one per room; the rest are along the corridors.
+			float Reach = CorridorLightSpacing * TileSize * 1.5f;
+			if (Rooms.IsValidIndex(Index))
+			{
+				Reach = FMath::Clamp(FMath::Max(Rooms[Index].Size.X, Rooms[Index].Size.Y) * TileSize, 400.f, 3000.f);
+			}
+
+			// Not saved with the level: they are made again whenever the level is built.
+			UPointLightComponent* Light = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->IntensityUnits = ELightUnits::Candelas;
+			Light->Intensity = LightBrightness;
+			Light->AttenuationRadius = Reach;
+			Light->CastShadows = false;   // Cheap enough to have one in every room.
+			Light->SetupAttachment(SceneRoot);
+			Light->SetRelativeLocation(URoomLayout::TileToLocalLocation(LightTiles[Index], TileSize) + FVector(0.0, 0.0, FMath::Max(WallHeight - 40.f, WallHeight * 0.5f)));
+			Light->RegisterComponent();
+			RoofLights.Add(Light);
+		}
+	}
+}
+
+void ARoomLevelActor::SetShowStartAndEndMarkers(bool bShow)
+{
+	bShowStartAndEndMarkers = bShow;
+	UpdateMarkers();
+}
+
+void ARoomLevelActor::UpdateMarkers()
+{
+	const bool bVisible = bShowStartAndEndMarkers && Layout != nullptr && Layout->IsWalkable(Layout->StartTile);
+	const FIntPoint Start = Layout ? Layout->StartTile : FIntPoint::ZeroValue;
+	const FIntPoint End = Layout ? Layout->EndTile : FIntPoint::ZeroValue;
+	const float PadRadius = FMath::Clamp(TileSize * 0.9f, 1.f, 120.f);
+	// A beacon taller than the walls would poke through the roof.
+	const float BeaconHeight = bRoof ? FMath::Min(MarkerBeaconHeight, WallHeight) : MarkerBeaconHeight;
+
+	AMazeMarker::StyleMarker(StartMarkerPad, StartMarkerBeacon, MarkerMaterial,
+		URoomLayout::TileToLocalLocation(Start, TileSize), StartMarkerColor, PadRadius, BeaconHeight, bVisible);
+	AMazeMarker::StyleMarker(EndMarkerPad, EndMarkerBeacon, MarkerMaterial,
+		URoomLayout::TileToLocalLocation(End, TileSize), EndMarkerColor, PadRadius, BeaconHeight, bVisible);
+}
+
+// ------------------------------------------------------------------- Doors
+
+TArray<FRoomDoorway> ARoomLevelActor::GetDoorways() const
+{
+	return Layout ? Layout->GetDoorways() : TArray<FRoomDoorway>();
+}
+
+int32 ARoomLevelActor::GetNumDoorways() const
+{
+	return Layout ? Layout->GetDoorways().Num() : 0;
+}
+
+FTransform ARoomLevelActor::GetDoorwayTransform(int32 DoorwayIndex) const
+{
+	if (!Layout || !Layout->GetDoorways().IsValidIndex(DoorwayIndex))
+	{
+		return GetActorTransform();
+	}
+	const FRoomDoorway& Doorway = Layout->GetDoorways()[DoorwayIndex];
+	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(Doorway), 0.f), URoomLayout::DoorwayToLocalLocation(Doorway, TileSize));
+	FTransform World = Local * GetActorTransform();
+	World.SetScale3D(FVector::OneVector);
+	return World;
+}
+
+FVector ARoomLevelActor::GetDoorwaySize(int32 DoorwayIndex) const
+{
+	if (!Layout || !Layout->GetDoorways().IsValidIndex(DoorwayIndex))
+	{
+		return FVector::ZeroVector;
+	}
+	const FRoomDoorway& Doorway = Layout->GetDoorways()[DoorwayIndex];
+	const float OpeningHeight = (DoorHeight > 0.f && DoorHeight < WallHeight) ? DoorHeight : WallHeight;
+	const FVector Size = URoomLayout::GetOpeningLocalSize(Doorway, TileSize, GetWallThickness());
+	return Doorway.bPassageAlongX ? FVector(Size.X, Size.Y, OpeningHeight) : FVector(Size.Y, Size.X, OpeningHeight);
+}
+
+void ARoomLevelActor::RemoveDoors()
+{
+	for (AActor* Door : SpawnedDoors)
+	{
+		if (IsValid(Door))
+		{
+			Door->Destroy();
+		}
+	}
+	SpawnedDoors.Reset();
+}
+
+void ARoomLevelActor::SpawnDoors()
+{
+	RemoveDoors();
+	UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld() || !DoorClass || !Layout || !HasAuthority())
+	{
+		return;
+	}
+
+	const TArray<FRoomDoorway>& Doorways = Layout->GetDoorways();
+	for (int32 Index = 0; Index < Doorways.Num(); ++Index)
+	{
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.Owner = this;
+		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AActor* Door = World->SpawnActor<AActor>(DoorClass, GetDoorwayTransform(Index), SpawnParameters);
+		SpawnedDoors.Add(Door);   // Kept even if empty, so the list lines up with Get Doorways.
+		if (Door)
+		{
+			ReceiveDoorSpawned(Door, Index, Doorways[Index]);
+		}
+	}
+}
+
+// ------------------------------------------- Windows, pickups and enemies
+
+TArray<FRoomDoorway> ARoomLevelActor::GetWindows() const
+{
+	return Layout ? Layout->GetWindows() : TArray<FRoomDoorway>();
+}
+
+FTransform ARoomLevelActor::GetWindowTransform(int32 WindowIndex) const
+{
+	if (!Layout || !Layout->GetWindows().IsValidIndex(WindowIndex))
+	{
+		return GetActorTransform();
+	}
+	const FRoomDoorway& Window = Layout->GetWindows()[WindowIndex];
+	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(Window), 0.f), URoomLayout::DoorwayToLocalLocation(Window, TileSize));
+	FTransform World = Local * GetActorTransform();
+	World.SetScale3D(FVector::OneVector);
+	return World;
+}
+
+TArray<FRoomSpawnPoint> ARoomLevelActor::GetSpawnPoints() const
+{
+	return Layout ? Layout->GetSpawnPoints() : TArray<FRoomSpawnPoint>();
+}
+
+FVector ARoomLevelActor::GetSpawnPointWorldLocation(int32 SpawnPointIndex) const
+{
+	if (!Layout || !Layout->GetSpawnPoints().IsValidIndex(SpawnPointIndex))
+	{
+		return GetActorLocation();
+	}
+	return GetTileWorldLocation(Layout->GetSpawnPoints()[SpawnPointIndex].Tile);
+}
+
+void ARoomLevelActor::RemovePickupsAndEnemies()
+{
+	for (AActor* Spawned : SpawnedPickupsAndEnemies)
+	{
+		if (IsValid(Spawned))
+		{
+			Spawned->Destroy();
+		}
+	}
+	SpawnedPickupsAndEnemies.Reset();
+}
+
+void ARoomLevelActor::SpawnPickupsAndEnemies()
+{
+	RemovePickupsAndEnemies();
+	UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld() || !Layout || !HasAuthority())
+	{
+		return;
+	}
+
+	TSet<FString> Missing;
+	const FRotator Rotation(0.f, GetActorRotation().Yaw, 0.f);
+	for (const FRoomSpawnPoint& Point : Layout->GetSpawnPoints())
+	{
+		const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
+		const TArray<TSubclassOf<AActor>>& Classes = bPickup ? PickupClasses : EnemyClasses;
+		const TSubclassOf<AActor> Class = Classes.IsValidIndex(Point.Number - 1) ? Classes[Point.Number - 1] : nullptr;
+		if (!Class)
+		{
+			Missing.Add(FString::Printf(TEXT("%s%d"), bPickup ? TEXT("P") : TEXT("E"), Point.Number));
+			continue;
+		}
+
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.Owner = this;
+		// Pickups go exactly where they are marked. Enemies are nudged if they would start inside something.
+		SpawnParameters.SpawnCollisionHandlingOverride = bPickup
+			? ESpawnActorCollisionHandlingMethod::AlwaysSpawn : ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		const FVector Location = GetTileWorldLocation(Point.Tile) + GetActorUpVector() * (bPickup ? 0.f : 100.f);
+		if (AActor* Spawned = World->SpawnActor<AActor>(Class, Location, Rotation, SpawnParameters))
+		{
+			SpawnedPickupsAndEnemies.Add(Spawned);
+			if (bPickup)
+			{
+				ReceivePickupSpawned(Spawned, Point.Number, Point.Tile);
+			}
+			else
+			{
+				ReceiveEnemySpawned(Spawned, Point.Number, Point.Tile);
+			}
+		}
+	}
+
+	if (Missing.Num() > 0)
+	{
+		UE_LOG(LogMaze, Warning, TEXT("%s: the floor plan uses %s, but nothing is set for them in Pickup Classes or Enemy Classes, so nothing was made there."),
+			*GetName(), *FString::Join(Missing.Array(), TEXT(", ")));
+	}
+}
+
+TArray<AActor*> ARoomLevelActor::GetSpawnedPickupsAndEnemies() const
+{
+	TArray<AActor*> Result;
+	for (AActor* Spawned : SpawnedPickupsAndEnemies)
+	{
+		if (IsValid(Spawned))
+		{
+			Result.Add(Spawned);
+		}
+	}
+	return Result;
+}
+
+TArray<AActor*> ARoomLevelActor::GetSpawnedDoors() const
+{
+	TArray<AActor*> Result;
+	Result.Reserve(SpawnedDoors.Num());
+	for (AActor* Door : SpawnedDoors)
+	{
+		Result.Add(Door);
+	}
+	return Result;
+}
+
+// ----------------------------------------------------------------- Queries
+
+FTransform ARoomLevelActor::GetPlayerStartTransform() const
+{
+	// The game mode can ask for this before the level has been built, and the start tile is not
+	// known until it has. Working the layout out here does not touch the walls.
+	if (!Layout && bGenerateAutomatically)
+	{
+		const_cast<ARoomLevelActor*>(this)->BuildLayoutData();
+	}
+	const FIntPoint Tile = (Layout && Layout->IsWalkable(Layout->StartTile)) ? Layout->StartTile : FIntPoint::ZeroValue;
+	// 100 units up so a standard character capsule (88 half-height) starts just above the floor.
+	const FVector Location = GetTileWorldLocation(Tile) + GetActorUpVector() * 100.f;
+	return FTransform(FRotator(0.f, GetActorRotation().Yaw, 0.f), Location);
+}
+
+FVector ARoomLevelActor::GetTileWorldLocation(FIntPoint Tile) const
+{
+	return GetActorTransform().TransformPosition(URoomLayout::TileToLocalLocation(Tile, TileSize));
+}
+
+bool ARoomLevelActor::GetTileAtWorldLocation(FVector WorldLocation, FIntPoint& Tile) const
+{
+	const FVector Local = GetActorTransform().InverseTransformPosition(WorldLocation);
+	Tile = URoomLayout::LocalLocationToTile(Local, TileSize);
+	return Layout && Layout->IsInside(Tile);
+}
+
+FVector ARoomLevelActor::GetRoomWorldLocation(int32 RoomId) const
+{
+	if (!Layout || !Layout->GetRooms().IsValidIndex(RoomId))
+	{
+		return GetActorLocation();
+	}
+	const FRoomArea& Room = Layout->GetRooms()[RoomId];
+	FRoomRect Rect;
+	Rect.Min = Room.Min;
+	Rect.Size = Room.Size;
+	// A room from a hand-drawn plan may not have floor in the middle of its bounds.
+	const FVector Middle = URoomLayout::RectToLocalLocation(Rect, TileSize);
+	const bool bMiddleIsFloor = Layout->GetRoomAtTile(URoomLayout::LocalLocationToTile(Middle, TileSize)) == RoomId;
+	return GetActorTransform().TransformPosition(bMiddleIsFloor ? Middle : URoomLayout::TileToLocalLocation(Room.Centre, TileSize));
+}
+
+int32 ARoomLevelActor::GetRoomAtWorldLocation(FVector WorldLocation) const
+{
+	FIntPoint Tile;
+	return GetTileAtWorldLocation(WorldLocation, Tile) ? Layout->GetRoomAtTile(Tile) : INDEX_NONE;
+}
+
+// -------------------------------------------------------- Map and player
+
+UMazeMapWidget* ARoomLevelActor::ShowMap()
+{
+	UWorld* World = GetWorld();
+	// Maps are for players looking at a screen: not the editor viewport and not a dedicated server.
+	if (MapWidget || !World || !World->IsGameWorld() || World->GetNetMode() == NM_DedicatedServer || !World->GetFirstLocalPlayerFromController())
+	{
+		return MapWidget;
+	}
+
+	MapWidget = CreateWidget<UMazeMapWidget>(World, MapWidgetClass ? MapWidgetClass.Get() : UMazeMapWidget::StaticClass());
+	if (MapWidget)
+	{
+		MapWidget->RoomLevel = this;
+		MapWidget->CellsVisible = MapTilesVisible;
+		MapWidget->AddToViewport();
+	}
+	return MapWidget;
+}
+
+void ARoomLevelActor::GivePlayersMazeCharacters()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	bool bWaitingForAPlayer = World->GetNumPlayerControllers() == 0;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Player = It->Get();
+		if (Player && !Player->GetPawn())
+		{
+			bWaitingForAPlayer = true;   // No pawn yet: it may still be on its way.
+		}
+		else if (Player)
+		{
+			GivePlayerMazeCharacter(Player);
+		}
+	}
+
+	if (bWaitingForAPlayer && --PlayerSwapAttemptsLeft > 0)
+	{
+		World->GetTimerManager().SetTimer(PlayerSwapTimer, this, &ARoomLevelActor::GivePlayersMazeCharacters, 0.1f, false);
+	}
+}
+
+ACharacter* ARoomLevelActor::GivePlayerMazeCharacter(APlayerController* Player)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Player || !PlayerCharacterClass)
+	{
+		return nullptr;
+	}
+
+	APawn* OldPawn = Player->GetPawn();
+	if (OldPawn && OldPawn->IsA<ACharacter>())
+	{
+		return nullptr;   // Already walking: leave the player's own character alone.
+	}
+
+	const FTransform Start = GetPlayerStartTransform();
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	ACharacter* Character = World->SpawnActor<ACharacter>(PlayerCharacterClass, Start, SpawnParameters);
+	if (!Character)
+	{
+		return nullptr;
+	}
+
+	Player->Possess(Character);
+	Player->SetControlRotation(Start.Rotator());
+	if (OldPawn)
+	{
+		OldPawn->Destroy();
+	}
+	return Character;
+}

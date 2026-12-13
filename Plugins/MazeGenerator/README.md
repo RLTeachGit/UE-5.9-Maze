@@ -2,6 +2,8 @@
 
 A UE 5.9 plugin that builds grid mazes you can use from Blueprints: a drop-in Maze actor, three generation algorithms (plus your own, written in Blueprints), step-by-step replay, a walking player, an overhead map, maze file export/import, and baking a maze into a level.
 
+It also has a **Room Level** actor that builds rooms joined by corridors, with gaps left for doors, and a **Lock and Key** framework for doors, keys and pickups.
+
 ## Add it to a project
 
 1. Close the Unreal Editor.
@@ -144,12 +146,123 @@ Touching works with any collider that generates overlap events, so a child Bluep
 
 **On Wrong Order Action** decides what happens when the right key is used on a lock before its turn: `Reset All` (default) relocks every lock and hands back the keys they used up, so the player can always try again; `Ignore` changes nothing. Using the wrong key is never counted as a wrong-order attempt. Untick **Must Be In Order** to accept the locks in any order. A sequence can be a step in another sequence.
 
+## Room levels
+
+The **Room Level** actor builds a set of rooms joined by corridors. Drag it into a level from the Place Actors panel (search `Room Level`). Everything is made of square tiles, one metre across by default.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Number Of Rooms | 6 | Always makes exactly this many |
+| Min Room Size | 5 x 5 | Smallest room, in tiles |
+| Max Room Size | 10 x 10 | Each room is a random size between the two |
+| Seed | 12345 | The same seed always makes the same level |
+| Corridor Width | 2 | In tiles |
+| Door Width | 1 | In tiles, never wider than the corridor |
+| Extra Connections | 0 | Extra corridors, so there is more than one route |
+| Roof | off | Puts a roof on, and hangs a light in every room and along the corridors |
+| Floor Plan | none | A Room Floor Plan asset to build instead of generating rooms |
+| Door Class | none | An actor to put in every doorway when the game starts |
+| Pickup Classes | empty | What to make at `P1`, `P2`, ... in a floor plan |
+| Enemy Classes | empty | What to make at `E1`, `E2`, ... in a floor plan |
+| Generator | Scattered Rooms | How the rooms are laid out |
+
+Under **Rooms > Size** are Tile Size, Wall Height, Wall Thickness and Door Height (the wall carries on above each doorway; set it to 0 for openings to the top).
+
+**Wall Thickness** is 25 by default. A wall is still one whole tile in the plan, but it is built as a thin wall through the middle of its tiles, with floor on both sides. That makes each room 75 units wider and longer than its tile count: a 5 x 5 room measures 5.75 m between walls. Set Wall Thickness to the Tile Size (100) for walls that fill their tiles, which keeps rooms exactly to their tile count. The Player, Map and Markers sections work the same way as on the Maze actor. The **Generate Level** and **Randomize Seed** buttons rebuild it.
+
+The built-in generator scatters the rooms, joins each one to its nearest neighbour until every room can be reached, then adds any extra connections. Corridors go round other rooms, never through them.
+
+### Doors
+
+Every place a corridor meets a room is a **doorway**: a gap in the wall, left empty for a door.
+
+- **Easiest:** set **Door Class** to your door Blueprint (for example a `BP_Door` based on Maze Lock). One is spawned in the middle of each doorway at floor level, with its forward (X) direction pointing out of the room. Override **Door Spawned** in a Blueprint child of Room Level Actor to set each one up, for example to give each door a different Key ID.
+- **By hand:** `Get Doorways` lists them, and `Get Doorway Transform` and `Get Doorway Size` say where each one is and how big the opening is, so you can spawn whatever you like.
+
+A doorway is as deep as the Wall Thickness (25 units by default), so a door mesh should be about that deep, as wide as Door Width (100 units per tile), and as tall as Door Height. `Get Doorway Size` gives the exact opening.
+
+### Floor plans from a spreadsheet
+
+Instead of a generated level you can draw your own in Excel (or Numbers, or Google Sheets): one cell per tile, one metre each.
+
+| In the cell | Meaning |
+| --- | --- |
+| `#` | Wall |
+| `.` | Floor |
+| `D` | Doorway |
+| `W` | Window: a wall with an opening you can see through but not climb through |
+| `S` | Where the player starts (one only) |
+| `X` | The goal (one only) |
+| `P1`, `P2`, ... | A pickup. The number picks the entry in **Pickup Classes** |
+| `E1`, `E2`, ... | An enemy. The number picks the entry in **Enemy Classes** |
+| `:` | Corridor floor (optional: it only affects where roof lights go) |
+| empty | Nothing |
+
+Tips for drawing: make the columns narrow so the cells are square, and use conditional formatting to colour the symbols. A title, a legend and notes are fine anywhere on the sheet, as long as at least one empty row or column separates them from the plan. Walls are only built next to floor, so the outline does not have to be a rectangle.
+
+**To get it into Unreal:**
+
+1. In the spreadsheet, **Save As** and choose **CSV**.
+2. Drag the `.csv` file into the Content Browser. It becomes a **Room Floor Plan** asset. (Other `.csv` files still import as data tables as usual.)
+3. Drag that asset into the level. A Room Level built from the plan appears.
+
+To change it, edit the spreadsheet and save the CSV again. Unreal notices and offers to re-import, and every level using the plan rebuilds. If the editor does not notice, right-click the asset and choose **Reimport**.
+
+If there is a mistake in the plan, the import stops and names the cell, for example `Cell H7: 'Q' is not a floor plan symbol`.
+
+A Room Level actor that is already in the level can be pointed at a plan with its **Floor Plan** setting. Clear the setting to go back to generated rooms.
+
+The plan appears in the level the same way up as on the overhead map: the top row of the sheet is furthest along +X, and each row runs along +Y.
+
+### Pickups, enemies and windows
+
+- **Pickups:** on the Room Level actor, add entries to **Pickup Classes**. Entry 0 is used for every `P1` in the plan, entry 1 for every `P2`, and so on. They are created when the game starts, in the middle of their tile at floor level.
+- **Enemies:** the same with **Enemy Classes** and `E1`, `E2`, ... They are created 100 units above the floor so a character does not start inside it.
+- In the editor, yellow discs show where pickups will appear and red posts show enemies. They are hidden when the game runs.
+- Override **Pickup Spawned** or **Enemy Spawned** in a Blueprint child of Room Level Actor to set each one up as it is made. `Get Spawn Points` lists them all.
+- **Windows:** **Window Bottom** and **Window Top** (under Rooms > Size) set the height of the opening. **Block Windows** puts something invisible in each opening so the player cannot climb out; untick it if you fill the windows yourself. `Get Windows` and `Get Window Transform` say where they are.
+
+### Other ways to load a plan
+
+- **From a file without importing:** under **Rooms > Floor Plan**, choose a `.csv` or `.txt` file with the `...` button next to **Floor Plan File** and press **Load Floor Plan File**. The contents are copied into **Floor Plan Text** and saved with the level.
+- **By pasting:** copy the cells in the spreadsheet, paste them into **Floor Plan Text**, and tick **Use Floor Plan**.
+- **Plain text:** a `.txt` file with one character per tile also works, using the same symbols apart from pickups and enemies (`E` on its own also means the goal).
+- **Export Floor Plan File** writes the current level out as a `.csv` (to `Saved/Rooms` in the project if no file is chosen), which is a quick way to get a generated level into a spreadsheet to edit.
+- From Blueprints: `Load Floor Plan`, `Build From Floor Plan Text` and `Export Floor Plan`.
+
+**Floor Plan Problem** on the actor says what is wrong whenever a plan cannot be used.
+
+### Nodes
+
+| For | Nodes |
+| --- | --- |
+| Building | Generate Level, Randomize Seed, Set Layout, Get Layout |
+| Finding places | Get Player Start Transform, Get Tile World Location, Get Tile At World Location, Get Room World Location, Get Room At World Location |
+| Doors | Get Doorways, Get Num Doorways, Get Doorway Transform, Get Doorway Size, Spawn Doors, Get Spawned Doors |
+| Windows | Get Windows, Get Window Transform |
+| Pickups and enemies | Get Spawn Points, Get Spawn Point World Location, Spawn Pickups And Enemies, Get Spawned Pickups And Enemies |
+| Layout (from Get Layout) | Get Rooms, Get Tile, Is Walkable, Is Wall, Find Path, Is Fully Connected, To Floor Plan Text, To Floor Plan Csv |
+| Events | Level Generated, Door Spawned, Pickup Spawned, Enemy Spawned |
+
+### Write your own generator in Blueprints
+
+1. Create a Blueprint Class with **Room Layout Generator** as the parent.
+2. Override **Generate**. On the Layout pin use `Initialize` (the size of the area, in tiles), `Add Room` and `Connect Rooms`.
+3. Take every random number from the **Random** pin, so the same seed always gives the same level.
+4. Pick your class as the **Generator** on a Room Level actor.
+
+`Add Room` refuses a room that is too close to another room or to the edge, and returns -1. Leave its Clearance at Corridor Width + 2 or more, so there is space for a wall, a corridor and another wall between rooms. `Connect Rooms` then always finds a way.
+
+Suggested content layout, already created in this project: `Content/Rooms`.
+
 ## Save, load and bake
 
 - **Export To File** / **Load From File** on the Maze actor write and read a small JSON file. A plain name such as `MyMaze` goes to `Saved/Mazes/MyMaze.json` in the project. The file can be edited by hand; the key is written inside it.
 - **Bake To Level** (button on the Maze actor) or `Tools > Maze > Import Maze as Level...` creates a new level made of ordinary Static Mesh actors, with a Player Start, an exit marker tagged `MazeExit`, start and end beacons (Maze Marker actors), lighting, and the map data. Walls can then be moved or deleted one at a time.
 
 A maze loaded from a file into a Maze actor is not saved with the level. Bake it if you want to keep it.
+
+The Room Level actor has a **Bake To Level** button too. Its level has one Static Mesh actor per wall, floor and roof piece, a **Room Doorway Marker** in every doorway (tagged `Doorway`, with the opening's width, height and depth), the doors from Door Class if one is set, the pickups and enemies (or a Target Point tagged `Pickup1`, `Enemy2` and so on where no class is set), a Player Start, an exit marker tagged `MazeExit`, and lighting.
 
 ## Coordinates
 
@@ -167,7 +280,7 @@ On Windows use `RunUAT.bat` and `-TargetPlatforms=Win64`. A packaged copy only w
 
 ## Tests
 
-`Tools > Session Frontend > Automation`, filter on `Maze`, or from a terminal:
+`Tools > Session Frontend > Automation`, filter on `Maze` (the room level tests are under `Maze.Rooms`), or from a terminal:
 
 ```bash
 UnrealEditor-Cmd <project>.uproject -ExecCmds="Automation RunTests Maze;Quit" -testexit="Automation Test Queue Empty" -nullrhi -unattended

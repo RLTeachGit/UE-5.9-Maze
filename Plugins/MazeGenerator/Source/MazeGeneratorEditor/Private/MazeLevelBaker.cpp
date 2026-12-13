@@ -27,28 +27,28 @@
 
 #define LOCTEXT_NAMESPACE "MazeLevelBaker"
 
+AStaticMeshActor* MazeLevelBaker::SpawnMeshActor(UWorld* World, const FTransform& Transform, UStaticMesh* Mesh, UMaterialInterface* Material, const FString& Label, const FName& Folder)
+{
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), Transform, SpawnParameters);
+	if (Actor)
+	{
+		UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
+		Component->SetStaticMesh(Mesh);
+		if (Material)
+		{
+			Component->SetMaterial(0, Material);
+		}
+		Actor->SetActorLabel(Label);
+		Actor->SetFolderPath(Folder);
+	}
+	return Actor;
+}
+
 namespace
 {
-	AStaticMeshActor* SpawnMeshActor(UWorld* World, const FTransform& Transform, UStaticMesh* Mesh, UMaterialInterface* Material, const FString& Label, const FName& Folder)
-	{
-		FActorSpawnParameters SpawnParameters;
-		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-		AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), Transform, SpawnParameters);
-		if (Actor)
-		{
-			UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
-			Component->SetStaticMesh(Mesh);
-			if (Material)
-			{
-				Component->SetMaterial(0, Material);
-			}
-			Actor->SetActorLabel(Label);
-			Actor->SetFolderPath(Folder);
-		}
-		return Actor;
-	}
-
 	float DirectionToYaw(EMazeDirection Direction)
 	{
 		switch (Direction)

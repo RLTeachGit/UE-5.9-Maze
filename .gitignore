@@ -31,3 +31,7 @@ Content/Collections/
 
 # Packaged plugin builds
 Packaged/
+
+# Spreadsheet temporary and lock files (the .xlsx and .csv floor plans themselves are kept)
+~$*
+.~lock.*#

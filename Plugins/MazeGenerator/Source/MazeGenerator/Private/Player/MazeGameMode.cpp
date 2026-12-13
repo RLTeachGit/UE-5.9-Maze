@@ -1,5 +1,6 @@
 #include "Player/MazeGameMode.h"
 #include "Maze/MazeActor.h"
+#include "Rooms/RoomLevelActor.h"
 #include "Player/MazeCharacter.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
@@ -18,6 +19,13 @@ void AMazeGameMode::RestartPlayer(AController* NewPlayer)
 		if (It)
 		{
 			RestartPlayerAtTransform(NewPlayer, It->GetPlayerStartTransform());
+			return;
+		}
+		// No maze: a Room Level actor works the same way.
+		const TActorIterator<ARoomLevelActor> RoomsIt(GetWorld());
+		if (RoomsIt)
+		{
+			RestartPlayerAtTransform(NewPlayer, RoomsIt->GetPlayerStartTransform());
 			return;
 		}
 	}

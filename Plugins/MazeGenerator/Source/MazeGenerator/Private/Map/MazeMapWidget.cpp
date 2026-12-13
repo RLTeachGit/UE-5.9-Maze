@@ -2,6 +2,8 @@
 #include "Maze/MazeActor.h"
 #include "Maze/MazeGrid.h"
 #include "Map/MazeMapData.h"
+#include "Rooms/RoomLevelActor.h"
+#include "Rooms/RoomLayout.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -58,6 +60,10 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 	{
 		CachedSourceActor = Maze;
 	}
+	else if (RoomLevel)
+	{
+		CachedSourceActor = RoomLevel;
+	}
 	else if (!CachedSourceActor.IsValid() && World->GetTimeSeconds() >= NextSourceSearchTime)
 	{
 		// Look for a maze now and then, not every frame.
@@ -65,6 +71,10 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 		if (const TActorIterator<AMazeActor> MazeIt(World); MazeIt)
 		{
 			CachedSourceActor = *MazeIt;
+		}
+		else if (const TActorIterator<ARoomLevelActor> RoomsIt(World); RoomsIt)
+		{
+			CachedSourceActor = *RoomsIt;
 		}
 		else if (const TActorIterator<AMazeMapData> DataIt(World); DataIt)
 		{
@@ -78,28 +88,117 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 		OutSource.Transform = MazeActor->GetActorTransform();
 		OutSource.CellSize = MazeActor->CellSize;
 	}
+	else if (const ARoomLevelActor* Rooms = Cast<ARoomLevelActor>(CachedSourceActor.Get()))
+	{
+		OutSource.Layout = Rooms->GetLayout();
+		OutSource.Transform = Rooms->GetActorTransform();
+		OutSource.CellSize = Rooms->TileSize;
+		OutSource.bThinWalls = Rooms->HasThinWalls();
+	}
 	else if (const AMazeMapData* MapData = Cast<AMazeMapData>(CachedSourceActor.Get()))
 	{
 		OutSource.Grid = MapData->Grid;
+		OutSource.Layout = MapData->Grid ? nullptr : MapData->RoomLayout.Get();
 		OutSource.Transform = MapData->GetActorTransform();
 		OutSource.CellSize = MapData->CellSize;
+		OutSource.bThinWalls = MapData->bThinWalls;
 	}
-	return OutSource.Grid != nullptr && OutSource.Grid->GetNumCells() > 0 && OutSource.CellSize > 0.f;
+
+	if (OutSource.Grid)
+	{
+		OutSource.Size = FIntPoint(OutSource.Grid->GetWidth(), OutSource.Grid->GetHeight());
+		OutSource.Start = OutSource.Grid->StartCell;
+		OutSource.End = OutSource.Grid->EndCell;
+		OutSource.Revision = OutSource.Grid->GetNumPassages();
+	}
+	else if (OutSource.Layout)
+	{
+		OutSource.Size = FIntPoint(OutSource.Layout->GetWidth(), OutSource.Layout->GetHeight());
+		OutSource.Start = OutSource.Layout->StartTile;
+		OutSource.End = OutSource.Layout->EndTile;
+		OutSource.Revision = OutSource.Layout->GetRevision();
+	}
+	return OutSource.Size.X > 0 && OutSource.Size.Y > 0 && OutSource.CellSize > 0.f;
 }
 
-void UMazeMapWidget::UpdateWallLines(const UMazeGrid* Grid) const
+void UMazeMapWidget::UpdateWallLines(const FSource& Source) const
 {
-	const int32 Width = Grid->GetWidth();
-	const int32 Height = Grid->GetHeight();
-	const int32 Passages = Grid->GetNumPassages();
-	if (CachedGrid.Get() == Grid && CachedPassages == Passages && CachedSize == FIntPoint(Width, Height))
+	const UMazeGrid* Grid = Source.Grid;
+	const URoomLayout* Layout = Source.Layout;
+	const UObject* Key = Grid ? static_cast<const UObject*>(Grid) : static_cast<const UObject*>(Layout);
+	const int32 Width = Source.Size.X;
+	const int32 Height = Source.Size.Y;
+	const bool bThinWalls = Layout && !Grid && Source.bThinWalls;
+	if (CachedGrid.Get() == Key && CachedPassages == Source.Revision && CachedSize == Source.Size && bCachedThinWalls == bThinWalls)
 	{
 		return;
 	}
-	CachedGrid = Grid;
-	CachedPassages = Passages;
-	CachedSize = FIntPoint(Width, Height);
+	bCachedThinWalls = bThinWalls;
+	CachedGrid = Key;
+	CachedPassages = Source.Revision;
+	CachedSize = Source.Size;
 	WallLines.Reset();
+
+	if (bThinWalls)
+	{
+		// One line through the middle of the wall tiles, with a gap at each doorway.
+		// Each tile has two halves along a line; a half is drawn if the wall carries on that way.
+		const auto IsSolid = [Layout](FIntPoint Tile)
+		{
+			return Layout->IsWall(Tile) || Layout->GetTile(Tile) == ERoomTile::Window;
+		};
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const bool bAlongX = Pass == 0;
+			const int32 Lines = bAlongX ? Height : Width;
+			const int32 Length = bAlongX ? Width : Height;
+			for (int32 Line = 0; Line < Lines; ++Line)
+			{
+				int32 RunStart = INDEX_NONE;
+				for (int32 Half = 0; Half <= Length * 2; ++Half)
+				{
+					bool bWall = false;
+					if (Half < Length * 2)
+					{
+						const int32 Along = Half / 2;
+						const int32 Step = (Half % 2 == 0) ? -1 : 1;
+						const FIntPoint Tile = bAlongX ? FIntPoint(Along, Line) : FIntPoint(Line, Along);
+						const FIntPoint Next = bAlongX ? FIntPoint(Along + Step, Line) : FIntPoint(Line, Along + Step);
+						bWall = IsSolid(Tile) && Layout->IsWallLine(Next);
+					}
+					if (bWall && RunStart == INDEX_NONE)
+					{
+						RunStart = Half;
+					}
+					else if (!bWall && RunStart != INDEX_NONE)
+					{
+						const float From = RunStart * 0.5f - 0.5f;
+						const float To = Half * 0.5f - 0.5f;
+						WallLines.Emplace(bAlongX ? FVector2f(From, Line) : FVector2f(Line, From));
+						WallLines.Emplace(bAlongX ? FVector2f(To, Line) : FVector2f(Line, To));
+						RunStart = INDEX_NONE;
+					}
+				}
+			}
+		}
+		return;
+	}
+
+	// Is there a wall on the low Y side (bSouth) or the low X side of this cell?
+	// In a maze that is a wall between two cells. In a room level it is the edge between floor and not floor.
+	const auto HasWallBelow = [Grid, Layout, Width, Height](int32 X, int32 Y, bool bSouth)
+	{
+		if (Grid)
+		{
+			if (bSouth)
+			{
+				return Y == 0 || Y == Height || Grid->HasWall(FIntPoint(X, Y), EMazeDirection::South);
+			}
+			return X == 0 || X == Width || Grid->HasWall(FIntPoint(X, Y), EMazeDirection::West);
+		}
+		const FIntPoint Other = bSouth ? FIntPoint(X, Y - 1) : FIntPoint(X - 1, Y);
+		return Layout->IsWalkable(FIntPoint(X, Y)) != Layout->IsWalkable(Other);
+	};
 
 	// Neighbouring wall pieces in a straight line are joined into one long line, which keeps the
 	// number of lines drawn each frame small even for a very large maze.
@@ -111,7 +210,7 @@ void UMazeMapWidget::UpdateWallLines(const UMazeGrid* Grid) const
 		int32 RunStart = INDEX_NONE;
 		for (int32 X = 0; X <= Width; ++X)
 		{
-			const bool bWall = X < Width && (Y == 0 || Y == Height || Grid->HasWall(FIntPoint(X, Y), EMazeDirection::South));
+			const bool bWall = X < Width && HasWallBelow(X, Y, true);
 			if (bWall && RunStart == INDEX_NONE)
 			{
 				RunStart = X;
@@ -131,7 +230,7 @@ void UMazeMapWidget::UpdateWallLines(const UMazeGrid* Grid) const
 		int32 RunStart = INDEX_NONE;
 		for (int32 Y = 0; Y <= Height; ++Y)
 		{
-			const bool bWall = Y < Height && (X == 0 || X == Width || Grid->HasWall(FIntPoint(X, Y), EMazeDirection::West));
+			const bool bWall = Y < Height && HasWallBelow(X, Y, false);
 			if (bWall && RunStart == INDEX_NONE)
 			{
 				RunStart = Y;
@@ -175,8 +274,7 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 	{
 		return LayerId;
 	}
-	const UMazeGrid* Grid = Source.Grid;
-	UpdateWallLines(Grid);
+	UpdateWallLines(Source);
 
 	// ---- Where the map goes on screen.
 	const FVector2f Available = FVector2f(AllottedGeometry.GetLocalSize());
@@ -208,8 +306,8 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 
 	// ---- Scale and centre of the view.
 	const float Padding = 8.f;
-	FVector2f ViewCentre((Grid->GetWidth() - 1) * 0.5f, (Grid->GetHeight() - 1) * 0.5f);
-	float PixelsPerCell = (Size - Padding * 2.f) / FMath::Max(Grid->GetWidth(), Grid->GetHeight());
+	FVector2f ViewCentre((Source.Size.X - 1) * 0.5f, (Source.Size.Y - 1) * 0.5f);
+	float PixelsPerCell = (Size - Padding * 2.f) / FMath::Max(Source.Size.X, Source.Size.Y);
 	if (CellsVisible > 0.f)
 	{
 		PixelsPerCell = Size / CellsVisible;
@@ -271,8 +369,8 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 				AllottedGeometry.ToPaintGeometry(FVector2f(Box), FSlateLayoutTransform(Centre - FVector2f(Box * 0.28f, Box * 0.48f))),
 				FString(Letter), Font, ESlateDrawEffect::None, FLinearColor::Black);
 		};
-		DrawLabelled(Grid->StartCell, StartColor, TEXT("S"));
-		DrawLabelled(Grid->EndCell, EndColor, TEXT("E"));
+		DrawLabelled(Source.Start, StartColor, TEXT("S"));
+		DrawLabelled(Source.End, EndColor, TEXT("E"));
 	}
 	LayerId += 2;
 
