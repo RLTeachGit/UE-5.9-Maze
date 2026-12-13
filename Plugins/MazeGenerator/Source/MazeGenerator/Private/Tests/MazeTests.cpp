@@ -288,6 +288,37 @@ bool FMazePlayerTest::RunTest(const FString& Parameters)
 		Maze->StartCell = FIntPoint(-5, 9999);
 		TestEqual(TEXT("out of range start is moved into the maze"), Maze->GetPlayerStartTransform().GetLocation(), FVector(1000.0, 2000.0 + 9 * 400.0, 150.0));
 
+		// The start and end markers sit on the floor of their cells, and can be switched off.
+		Maze->StartCell = FIntPoint(2, 3);
+		Maze->GenerateMaze();
+		TArray<UStaticMeshComponent*> Parts;
+		Maze->GetComponents<UStaticMeshComponent>(Parts);
+		const auto FindPart = [&Parts](const TCHAR* Name) -> UStaticMeshComponent*
+		{
+			for (UStaticMeshComponent* Part : Parts)
+			{
+				if (Part->GetName() == Name) { return Part; }
+			}
+			return nullptr;
+		};
+		UStaticMeshComponent* StartPad = FindPart(TEXT("StartMarkerPad"));
+		UStaticMeshComponent* EndPad = FindPart(TEXT("EndMarkerPad"));
+		UStaticMeshComponent* EndBeacon = FindPart(TEXT("EndMarkerBeacon"));
+		TestTrue(TEXT("marker parts exist"), StartPad && EndPad && EndBeacon);
+		if (StartPad && EndPad && EndBeacon)
+		{
+			TestTrue(TEXT("start marker is in the start cell"), StartPad->GetComponentLocation().Equals(Maze->GetCellWorldLocation(FIntPoint(2, 3)), 5.0));
+			TestTrue(TEXT("end marker is in the far corner"), EndPad->GetComponentLocation().Equals(Maze->GetCellWorldLocation(FIntPoint(9, 9)), 5.0));
+			TestTrue(TEXT("markers are shown"), StartPad->IsVisible() && EndBeacon->IsVisible());
+			TestTrue(TEXT("markers never block the player"), StartPad->GetCollisionEnabled() == ECollisionEnabled::NoCollision && EndBeacon->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+			TestTrue(TEXT("beacon stands taller than the walls"), EndBeacon->Bounds.GetBox().Max.Z > Maze->GetActorLocation().Z + Maze->WallHeight);
+			Maze->MarkerBeaconHeight = 0.f;
+			Maze->GenerateMaze();
+			TestTrue(TEXT("zero height leaves only the pad"), EndPad->IsVisible() && !EndBeacon->IsVisible());
+			Maze->SetShowStartAndEndMarkers(false);
+			TestTrue(TEXT("markers can be hidden"), !StartPad->IsVisible() && !EndPad->IsVisible());
+		}
+
 		// A flying player is swapped for a walking character in the start cell; a walking one is left alone.
 		Maze->StartCell = FIntPoint(1, 1);
 		APlayerController* Player = World->SpawnActor<APlayerController>();

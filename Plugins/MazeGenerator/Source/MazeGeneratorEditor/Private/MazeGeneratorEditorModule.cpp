@@ -241,6 +241,12 @@ private:
 		Params.FloorMesh = FloorMesh.Get();
 		Params.WallMaterial = WallMaterial.Get();
 		Params.FloorMaterial = FloorMaterial.Get();
+		TStrongObjectPtr<UMaterialInterface> MarkerMaterial(Actor->MarkerMaterial);
+		Params.bMarkers = Actor->bShowStartAndEndMarkers;
+		Params.StartMarkerColor = Actor->StartMarkerColor;
+		Params.EndMarkerColor = Actor->EndMarkerColor;
+		Params.MarkerBeaconHeight = Actor->MarkerBeaconHeight;
+		Params.MarkerMaterial = MarkerMaterial.Get();
 
 		const FString LevelPath = AskForLevelPath(FString::Printf(TEXT("Maze_%dx%d_%d"), Grid->GetWidth(), Grid->GetHeight(), Params.Settings.Seed));
 		if (LevelPath.IsEmpty() || !ConfirmLeaveCurrentLevel())

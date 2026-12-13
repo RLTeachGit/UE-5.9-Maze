@@ -3,6 +3,7 @@
 #include "MazeLibrary.h"
 #include "MazeGameMode.h"
 #include "MazeMapData.h"
+#include "MazeMarker.h"
 #include "GameFramework/WorldSettings.h"
 
 #include "Editor.h"
@@ -100,7 +101,12 @@ bool MazeLevelBaker::BakeToNewLevel(const FMazeBakeParams& Params, const FString
 	TStrongObjectPtr<UStaticMesh> FloorMesh(Params.FloorMesh ? Params.FloorMesh : Cube);
 	TStrongObjectPtr<UMaterialInterface> WallMaterial(Params.WallMaterial);
 	TStrongObjectPtr<UMaterialInterface> FloorMaterial(Params.FloorMaterial);
+	TStrongObjectPtr<UMaterialInterface> MarkerMaterial(Params.MarkerMaterial);
 	const FMazeBuildSettings Settings = Params.Settings;
+	const bool bMarkers = Params.bMarkers;
+	const FLinearColor StartMarkerColor = Params.StartMarkerColor;
+	const FLinearColor EndMarkerColor = Params.EndMarkerColor;
+	const float MarkerBeaconHeight = Params.MarkerBeaconHeight;
 
 	ULevelEditorSubsystem* LevelEditor = GEditor->GetEditorSubsystem<ULevelEditorSubsystem>();
 	if (!LevelEditor || !LevelEditor->NewLevel(PackageName))
@@ -179,6 +185,29 @@ bool MazeLevelBaker::BakeToNewLevel(const FMazeBakeParams& Params, const FString
 			Exit->SetFolderPath(TEXT("Maze"));
 			Exit->Tags.Add(TEXT("MazeExit"));
 		}
+	}
+
+	// Coloured markers in the start and end cells, the same as the Maze actor shows.
+	if (bMarkers)
+	{
+		const auto SpawnMarker = [&](FIntPoint Cell, const FLinearColor& Color, const TCHAR* Label)
+		{
+			if (AMazeMarker* Marker = World->SpawnActor<AMazeMarker>(UMazeGrid::CellToLocalLocation(Cell, Settings.CellSize), FRotator::ZeroRotator))
+			{
+				Marker->Color = Color;
+				Marker->PadRadius = FMath::Max((Settings.CellSize - Settings.WallThickness) * 0.3f, 1.f);
+				Marker->BeaconHeight = MarkerBeaconHeight;
+				if (MarkerMaterial.IsValid())
+				{
+					Marker->MarkerMaterial = MarkerMaterial.Get();
+				}
+				Marker->UpdateMarker();
+				Marker->SetActorLabel(Label);
+				Marker->SetFolderPath(TEXT("Maze"));
+			}
+		};
+		SpawnMarker(Grid->StartCell, StartMarkerColor, TEXT("Maze_StartMarker"));
+		SpawnMarker(Grid->EndCell, EndMarkerColor, TEXT("Maze_EndMarker"));
 	}
 
 	// The maze layout, so the Maze Map widget still works in the baked level.

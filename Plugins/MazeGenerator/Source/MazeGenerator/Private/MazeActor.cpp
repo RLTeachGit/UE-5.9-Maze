@@ -4,6 +4,8 @@
 #include "MazeLibrary.h"
 #include "MazeCharacter.h"
 #include "MazeMapWidget.h"
+#include "MazeMarker.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -42,6 +44,19 @@ AMazeActor::AMazeActor()
 	DebugLines->SetupAttachment(SceneRoot);
 	DebugLines->SetHiddenInGame(false);
 
+	const auto MakeMarkerPart = [this](const TCHAR* Name)
+	{
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(SceneRoot);
+		AMazeMarker::SetupMarkerComponent(Part);
+		return Part;
+	};
+	StartMarkerPad = MakeMarkerPart(TEXT("StartMarkerPad"));
+	StartMarkerBeacon = MakeMarkerPart(TEXT("StartMarkerBeacon"));
+	EndMarkerPad = MakeMarkerPart(TEXT("EndMarkerPad"));
+	EndMarkerBeacon = MakeMarkerPart(TEXT("EndMarkerBeacon"));
+	MarkerMaterial = AMazeMarker::FindDefaultMarkerMaterial();
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMesh.Succeeded())
 	{
@@ -65,6 +80,7 @@ void AMazeActor::OnConstruction(const FTransform& Transform)
 	{
 		// The line is drawn in world space, so it has to follow the actor when it is moved.
 		UpdateSolutionPathLine();
+		UpdateMarkers();
 	}
 }
 
@@ -308,6 +324,29 @@ void AMazeActor::ShowGrid(UMazeGrid* GridToShow)
 		BuildVisuals(GridToShow);
 	}
 	UpdateSolutionPathLine();
+	UpdateMarkers();
+}
+
+void AMazeActor::SetShowStartAndEndMarkers(bool bShow)
+{
+	bShowStartAndEndMarkers = bShow;
+	UpdateMarkers();
+}
+
+void AMazeActor::UpdateMarkers()
+{
+	// Use the cells the maze really has: Start Cell and End Cell may be set outside the grid.
+	const UMazeGrid* Shown = GetDisplayedGrid();
+	const bool bVisible = bShowStartAndEndMarkers && Shown != nullptr;
+	const FIntPoint Start = Shown ? Shown->StartCell : FIntPoint::ZeroValue;
+	const FIntPoint End = Shown ? Shown->EndCell : FIntPoint::ZeroValue;
+	// Small enough to sit inside the cell's walls.
+	const float PadRadius = FMath::Max((CellSize - WallThickness) * 0.3f, 1.f);
+
+	AMazeMarker::StyleMarker(StartMarkerPad, StartMarkerBeacon, MarkerMaterial,
+		UMazeGrid::CellToLocalLocation(Start, CellSize), StartMarkerColor, PadRadius, MarkerBeaconHeight, bVisible);
+	AMazeMarker::StyleMarker(EndMarkerPad, EndMarkerBeacon, MarkerMaterial,
+		UMazeGrid::CellToLocalLocation(End, CellSize), EndMarkerColor, PadRadius, MarkerBeaconHeight, bVisible);
 }
 
 void AMazeActor::SetShowSolutionPath(bool bShow)

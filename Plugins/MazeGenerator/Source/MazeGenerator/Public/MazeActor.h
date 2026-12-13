@@ -14,6 +14,7 @@ class UMaterialInterface;
 class AMazeActor;
 class ACharacter;
 class UMazeMapWidget;
+class UStaticMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMazeStepCarved, const FMazeStep&, Step, int32, StepIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMazeGenerationFinished, UMazeGrid*, Grid);
@@ -130,6 +131,30 @@ public:
 	/** Put this maze's map on screen now (if it is not already there) and return it. */
 	UFUNCTION(BlueprintCallable, Category = "Maze|Map")
 	UMazeMapWidget* ShowMap();
+
+	// ------------------------------------------------------------- Markers
+
+	/** Show a coloured pad and beacon in the start cell and the end cell. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Maze|Markers")
+	bool bShowStartAndEndMarkers = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Markers", meta = (EditCondition = "bShowStartAndEndMarkers"))
+	FLinearColor StartMarkerColor = FLinearColor(0.1f, 0.9f, 0.2f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Markers", meta = (EditCondition = "bShowStartAndEndMarkers"))
+	FLinearColor EndMarkerColor = FLinearColor(1.f, 0.15f, 0.1f);
+
+	/** How tall the beacons are. Taller than the walls lets players see them from a distance; 0 leaves just the pads. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Markers", meta = (ClampMin = "0.0", EditCondition = "bShowStartAndEndMarkers"))
+	float MarkerBeaconHeight = 1000.f;
+
+	/** The material the markers are drawn with. It needs a colour parameter called "Color". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Markers", AdvancedDisplay)
+	TObjectPtr<UMaterialInterface> MarkerMaterial;
+
+	/** Turn the start and end markers on or off while the game is running. */
+	UFUNCTION(BlueprintCallable, Category = "Maze|Markers")
+	void SetShowStartAndEndMarkers(bool bShow);
 
 	// --------------------------------------------------------------- Debug
 
@@ -276,7 +301,22 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
 	TObjectPtr<ULineBatchComponent> DebugLines;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
+	TObjectPtr<UStaticMeshComponent> StartMarkerPad;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
+	TObjectPtr<UStaticMeshComponent> StartMarkerBeacon;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
+	TObjectPtr<UStaticMeshComponent> EndMarkerPad;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze|Components")
+	TObjectPtr<UStaticMeshComponent> EndMarkerBeacon;
+
 private:
+	/** Move, recolour or hide the start and end markers to match the settings. */
+	void UpdateMarkers();
+
 	/** Swap every flying player for a character. Tries again shortly if a player has no pawn yet. */
 	void GivePlayersMazeCharacters();
 	int32 PlayerSwapAttemptsLeft = 0;

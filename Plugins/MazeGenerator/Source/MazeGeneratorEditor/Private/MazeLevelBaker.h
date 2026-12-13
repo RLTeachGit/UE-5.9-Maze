@@ -16,6 +16,13 @@ struct FMazeBakeParams
 	UStaticMesh* FloorMesh = nullptr;
 	UMaterialInterface* WallMaterial = nullptr;
 	UMaterialInterface* FloorMaterial = nullptr;
+
+	/** Coloured markers in the start and end cells. */
+	bool bMarkers = true;
+	FLinearColor StartMarkerColor = FLinearColor(0.1f, 0.9f, 0.2f);
+	FLinearColor EndMarkerColor = FLinearColor(1.f, 0.15f, 0.1f);
+	float MarkerBeaconHeight = 1000.f;
+	UMaterialInterface* MarkerMaterial = nullptr;
 };
 
 namespace MazeLevelBaker

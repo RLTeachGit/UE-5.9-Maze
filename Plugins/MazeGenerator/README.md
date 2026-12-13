@@ -47,6 +47,8 @@ Select the Maze actor and look at the Details panel. The Maze sections are direc
 | Maze \| Player | Player Character Class | Use your own character Blueprint instead |
 | Maze \| Map | Show Map | Put the overhead map on screen when the game starts |
 | Maze \| Map | Map Cells Visible | 0 shows the whole maze; a number zooms in around the player |
+| Maze \| Markers | Show Start And End Markers | A coloured pad and tall beacon in the start cell (green) and end cell (red) |
+| Maze \| Markers | Start Marker Color, End Marker Color, Marker Beacon Height | Colours, and how tall the beacons are (0 leaves just the pads) |
 | Maze \| Debug | Show Solution Path | Draw the shortest route from start to end |
 
 ## The overhead map
@@ -85,7 +87,7 @@ Call **Play Generation** on the Maze actor (for example from a key press in the 
 ## Save, load and bake
 
 - **Export To File** / **Load From File** on the Maze actor write and read a small JSON file. A plain name such as `MyMaze` goes to `Saved/Mazes/MyMaze.json` in the project. The file can be edited by hand; the key is written inside it.
-- **Bake To Level** (button on the Maze actor) or `Tools > Maze > Import Maze as Level...` creates a new level made of ordinary Static Mesh actors, with a Player Start, an exit marker tagged `MazeExit`, lighting, and the map data. Walls can then be moved or deleted one at a time.
+- **Bake To Level** (button on the Maze actor) or `Tools > Maze > Import Maze as Level...` creates a new level made of ordinary Static Mesh actors, with a Player Start, an exit marker tagged `MazeExit`, start and end beacons (Maze Marker actors), lighting, and the map data. Walls can then be moved or deleted one at a time.
 
 A maze loaded from a file into a Maze actor is not saved with the level. Bake it if you want to keep it.
 
