@@ -88,6 +88,71 @@ To give one character different settings, untick **Use Project Look Settings** o
 
 You can also set `Maze Game Mode` as the `GameMode Override` in World Settings, which uses the same character.
 
+## Health, enemies, missiles and pickups
+
+Enemies, missiles and pickups **tell the player what they do**, so the player never needs to know what kinds exist. The step-by-step guide is in the [main README](../../README.md#enemies-hits-and-pickups), and the reasons behind the design are in [Class design](../../Documentation/Class%20Design.md).
+
+### Maze Character
+
+| Setting or node | What it does |
+|---|---|
+| Health | A percentage, 100 to start. It can go above 100. |
+| Max Health | The most Heal can give. 0 means no limit. |
+| Defence | Points blocked from every hit, 0 to 1000. |
+| Damage Per Health Point | Points of damage that take 1 of health. Default 10. |
+| Print Messages | Print a line for each event that has not been overridden. |
+| Take Hit (From, Damage, Description) | What enemies, missiles and traps call. Returns the health lost. |
+| Heal (Amount), Set Health, Revive (New Health) | Change health. Revive also clears Is Dead. |
+| Collect (Pickup) | What a pickup calls. Overridable. |
+| Is Dead, Get Health Fraction | Read the state. The fraction is 0 to 1, for a Progress Bar. |
+| Walk (Direction, Amount) | Moves the character if Can Move allows it. |
+| Overridable: Defend, Hit Taken, Died, Healed, Revived, Collect, Can Move | Each does something sensible if left alone. |
+| Events: On Health Changed, On Died, On Revived, On Collected | Fire when those things happen. |
+
+### Maze Enemy
+
+A Character. Until it has a mesh it is a red capsule with its name and a health bar above it.
+
+| Setting or node | What it does |
+|---|---|
+| Enemy Name | Shown above it and used in messages. Empty uses the class name. |
+| Attack Power, Attack Description | What it tells the player when it attacks. Power is 0 to 1000. |
+| Attack On Touch, Attack Cooldown | Attack by itself on contact, and how often while in contact. |
+| Only Attack Players | Leave other characters alone. |
+| Projectile Class | What **Fire** launches. |
+| Attack (Target), Fire (Target) | Attack or shoot now, from a Blueprint. |
+| Health, Max Health, Defence, Damage Per Health Point | Its own health, worked out the same way as the player's. |
+| Take Hit (From, Damage, Description), Heal (Amount) | What anything hitting or healing it calls. |
+| Destroy When Dead | Remove it at 0 health. |
+| Show Default Body, Body Color | The red capsule. Turn it off once the enemy has a mesh. |
+| Show Status, Status Widget Class, Status Height | The name and health bar. |
+| Overridable: Defend, Hit Taken, Died. Event: Attack Landed | As on the player. |
+
+### Maze Projectile
+
+| Setting or node | What it does |
+|---|---|
+| Damage, Description | What it tells the player when it lands. Damage is 0 to 1000. |
+| Speed, Life Time | How fast it flies and how long before it disappears. |
+| Only Hit Players | Pass through other characters. |
+| Apply To (Target) | Overridable. Left alone it calls Take Hit on the target. |
+
+### Maze Pickup additions
+
+| Setting or node | What it does |
+|---|---|
+| Pickup Name, Value, Special Power | Carried to the player's Collect. |
+| Apply To (By Whom) | Overridable. Left alone it calls Collect on a Maze Character. |
+| Visuals | A movable point for meshes. The touch area hangs on it too, so both lift off the floor together. |
+
+Maze Lock, Room Teleporter, Maze Enemy and Maze Projectile also have a **Visuals** point.
+
+### Maze Game Mode
+
+| Setting | What it does |
+|---|---|
+| Player Widget Class | A widget, such as a health bar, put on screen once when the level starts. |
+
 ## Watch a maze being carved
 
 Call **Play Generation** on the Maze actor (for example from a key press in the Level Blueprint). Every wall goes up, then passages are carved one step at a time. `On Step Carved` fires for each step and `On Generation Finished` fires at the end. Use a high `Steps Per Second` for big mazes.

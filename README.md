@@ -11,6 +11,8 @@ You can lay out a level in two ways, and both use the same letters:
 
 Everything works from Blueprints and the editor. You do not need to write any C++.
 
+The project is also a worked example of **object-oriented design**. Enemies, missiles and pickups tell the player what they do, so the player never needs to know what kinds exist. [Class design](Documentation/Class%20Design.md) explains every class and why it is built the way it is.
+
 ![level_1 built in Unreal, seen from above with the roof off](Documentation/images/unreal_level_top.jpg)
 
 *`level_1` built from its spreadsheet, seen from above with the roof off. The green and red beacons are the start and the goal; the small discs and posts are pickups, enemies and the teleporter.*
@@ -21,6 +23,7 @@ Everything works from Blueprints and the editor. You do not need to write any C+
 - [Part 1: Draw a level in Excel](#part-1-draw-a-level-in-excel)
 - [Part 2: Build your own level](#part-2-build-your-own-level)
 - [Controls and look settings](#controls-and-look-settings)
+- [Enemies, hits and pickups](#enemies-hits-and-pickups)
 - [Player Tracker: record and replay a run](#player-tracker-record-and-replay-a-run)
 - [Quick reference](#quick-reference)
 - [More documentation](#more-documentation)
@@ -109,8 +112,8 @@ Select the Room Level in the level and look at the **Details** panel, under **Ro
 
 | Setting | What to put in it |
 |---|---|
-| Pickup Classes | Add an entry for each kind of pickup. Entry 0 is used for every P1, entry 1 for every P2, and so on. For example entry 0 = `BP_Coin`. |
-| Enemy Classes | The same for enemies: entry 0 is E1, entry 1 is E2. |
+| Pickup Classes | Add an entry for each kind of pickup. Entry 0 is used for every P1, entry 1 for every P2, and so on. For example entry 0 = `BP_Coin`. The list only offers **Maze Pickup** and Blueprints based on it (Maze Key is one). |
+| Enemy Classes | The same for enemies: entry 0 is E1, entry 1 is E2. The list only offers **Maze Enemy** and Blueprints based on it. |
 | Door Class | Optional. An actor to put in every doorway, such as your own door Blueprint. |
 | Roof | Tick it to put a roof on. Leave it off while you are building so you can see in. |
 
@@ -139,6 +142,7 @@ Edit the tab in Excel and save the CSV again over the old one. Unreal notices an
 | A DataTable Options window when you drag the CSV in | Unreal did not recognise the file as a floor plan. Press Cancel and check the plan has walls, floor and only the letters in the table. |
 | A message naming a cell | That cell has something that is not a floor plan letter. Fix it, save, and drag the CSV in again. |
 | Nothing appears on a P or E cell in the game | There is no entry for that number in Pickup Classes or Enemy Classes. The Output Log says which. |
+| A pickup sits in the floor, or faces the wrong way | In its Blueprint, hang the mesh on **Visuals** and move or turn Visuals. A pickup's touch area hangs on Visuals too, so it moves with the mesh. The pickup's own origin is the middle of the tile at floor level and cannot be moved. Maze Pickup, Maze Key, Maze Lock and Room Teleporter all have Visuals. |
 | A teleporter does nothing | There is no plan with that number in the same folder. Check the name ends in the number, for example `level_2`. |
 | The level looks different from the sheet | The top row of the sheet is the far side of the level. Use the map in the corner of the screen: it is the same way up as the sheet. |
 
@@ -284,6 +288,78 @@ If looking around feels too fast, too slow or too twitchy, change it once for th
 
 > To give one character different settings from the rest, untick **Use Project Look Settings** on that character and fill in its own **Look** settings.
 
+## Enemies, hits and pickups
+
+The player does not need to know what kinds of enemy or pickup are in the level. **Each thing tells the player what it does**, and the player only decides its own side. Add a new kind of enemy and the player is left exactly as it was.
+
+There are four base classes. Make a Blueprint child of each and change its numbers and its look.
+
+| Class | What it is | What it tells the player |
+|---|---|---|
+| Maze Character | The player. The levels already give you one. | - |
+| Maze Enemy | A walking enemy: a red capsule with its name and a health bar above it, until you give it a mesh. Put Blueprint children in Enemy Classes. | **Take Hit** with its Attack Power when it touches the player. |
+| Maze Projectile | A missile an enemy fires with its **Fire** node. | **Take Hit** with its own Damage when it reaches the player. |
+| Maze Pickup | A pickup. Put Blueprint children in Pickup Classes. | **Collect**, passing itself with its Value and Special Power. |
+
+### What the player has
+
+| On the player | What it is for |
+|---|---|
+| Take Hit (From, Damage, Description) | What enemies, missiles and traps call. Damage is from 0 to 1000. You do not override this. |
+| Defend | Override to say how many points of a hit are blocked. Left alone it returns **Defence**. |
+| Hit Taken | Runs after every hit with the damage, what was blocked and the health lost. Left alone it prints a message. |
+| Collect (Pickup) | Runs when a pickup is collected. Read the pickup's Value and Special Power here. Left alone it prints a message. |
+| Heal (Amount) | Gives health back. A health pickup calls this. |
+| Died | Runs once when Health reaches 0. Left alone it prints a message. |
+| Is Dead | True from when Health reaches 0 until Revive. |
+| Can Move | Override to change when the player may walk and jump. Left alone it says no while dead. Looking around always works. |
+| Revive (New Health) | Brings the player back with the health it started with, or New Health if given. Anything can call it. Then **Revived** runs. |
+| Set Health | Sets Health directly. Reaching 0 kills, the same as a hit. |
+| Get Health Fraction | Health from 0 to 1, for a Progress Bar in your own widget. |
+
+| Setting | Starts as | What it does |
+|---|---|---|
+| Health | 100 | A percentage. It can go above 100. |
+| Max Health | 0 | The most Heal can give. 0 means no limit. |
+| Defence | 0 | Points blocked from every hit, 0 to 1000. |
+| Damage Per Health Point | 10 | Points of damage that take 1 of health. At 10, an unblocked hit of 1000 takes 100. |
+| Print Messages | on | Prints a line on screen for each event you have not overridden. |
+
+### Step 1: make an enemy
+
+1. Make a Blueprint with **Maze Enemy** as its parent, for example `BP_Rat`.
+2. Set **Attack Power** (0 to 1000) and **Attack Description**, for example 150 and `Bite`.
+3. Give it a mesh, and add it to **Enemy Classes** on the Room Level or Level Setup.
+4. Press Play and walk into it. A message says what hit you and how much health you lost. It attacks again every **Attack Cooldown** seconds while you stay in contact.
+
+### Step 2: let the player defend
+
+1. Make a Blueprint with **Maze Character** as its parent and set it as **Player Character Class** on the Room Level or Level Setup.
+2. In the Blueprint's Functions list choose **Override** and pick **Defend**.
+3. Return how many points to block. For example return 500 if the player holds a shield, otherwise 0.
+4. To react to pickups, override **Collect** and add the pickup's **Value** to a score.
+
+### Step 3: make a pickup that does something of its own
+
+1. Make a Blueprint with **Maze Pickup** as its parent, for example `BP_Potion`, and set its **Value** to 25.
+2. Override **Apply To**. Cast **By Whom** to Maze Character and call **Heal** with the Value.
+3. The potion now decides what it does. The player needed no change.
+
+### Hitting an enemy
+
+An enemy has health of its own and is told about hits in the same way as the player. From whatever does the hitting (the player's sword, a trap, a missile), call **Take Hit** on the enemy with a damage from 0 to 1000. Its health bar goes down, and at 0 it dies and is removed. Override **Defend**, **Hit Taken** or **Died** on the enemy to change that. To hide the red capsule once the enemy has a mesh, untick **Show Default Body**.
+
+### A health bar on screen
+
+1. Make a Widget Blueprint (parent **User Widget**) and add a Progress Bar.
+2. Bind the bar's **Percent**: **Get Owning Player Pawn** > **Cast To MazeCharacter** > **Get Health Fraction**. For the number itself, read **Health**.
+3. Make a Blueprint with **Maze Game Mode** as its parent and set its **Player Widget Class** to your widget.
+4. Choose that game mode in **World Settings > Game Mode Override**, or for every map in **Project Settings > Maps & Modes > Default GameMode**.
+
+The game mode puts the widget on screen once when the level starts, and it stays whatever happens to the player's character.
+
+> A missile works the same way as an enemy: make a Blueprint child of **Maze Projectile**, set its **Damage** and **Description**, and set it as the enemy's **Projectile Class**. Call **Fire** on the enemy, with the player as the target, whenever it should shoot.
+
 ## Player Tracker: record and replay a run
 
 The **Player Tracker** plugin records where the player goes and what they do, and plays it back. Use it to see how your level is really played: where players wander, how long they take, what they find and in what order. It works with both kinds of level, and in your own projects too.
@@ -361,7 +437,7 @@ A roof would hide the ghost from above. In the Follow and Top Down views, anythi
 
 ### Trying it without a Blueprint
 
-While playing, press **F2** to open the console and type a command. In the editor you can also type in the **Cmd** box at the bottom of **Window > Output Log**; press **Shift+F1** first to free the mouse.
+While playing, press **/** to open the console (or **F6**; on a Mac the F keys need **fn** held, so **fn+F6**) and type a command. In the editor you can also type in the **Cmd** box at the bottom of **Window > Output Log**; press **Shift+F1** first to free the mouse.
 
 | Command | What it does |
 |---|---|
@@ -380,8 +456,10 @@ While playing, press **F2** to open the console and type a command. In the edito
 | Play Back does nothing | The Output Log says nothing was recorded in this level. Call Start Tracking first, in this level. |
 | The ghost seems to be in the wrong place | You are looking at a roof from an angle. Give the roof the `hide_in_playback` tag. |
 | Play Back From Disk shows nothing | The run was recorded in another level. Open that level and try again. |
+| The level changes during playback | After a teleporter the run carries on in another floor plan, so playback changes the floor plan as the ghost goes and puts the level back at the end. |
+| A Tracking or Playback pill is at the top of the screen | It shows that a run is being recorded or replayed. Untick Show Status to hide it. |
 | The first level is missing after a teleporter | Start Tracking was called again in the next level. Call it once, or untick Clear Recording. |
-| F2 does nothing in your own project | Add a key in Project Settings > Engine > Input > Console Keys. |
+| / and F6 do nothing in your own project | Add a key in Project Settings > Engine > Input > Console Keys. |
 
 Every node and setting, and how to add the plugin to your own project, is in the [Player Tracker README](Plugins/PlayerTracker/README.md).
 
@@ -418,6 +496,7 @@ The letters are in [the table in Part 1](#the-letters).
 ## More documentation
 
 - [Level Building Guide (PDF)](Documentation/Level%20Building%20Guide.pdf): this guide as a printable handout, with two extra diagrams.
+- [Class design](Documentation/Class%20Design.md): every class in both plugins, how they fit together, and why they are built that way, with diagrams. Read this to learn structured, object-oriented design from the code.
 - [Player Tracker](Plugins/PlayerTracker/README.md): a second, self-contained plugin that records where the player goes and what they do, and plays it back.
 - [Plugin reference](Plugins/MazeGenerator/README.md): every setting and Blueprint node, plus the plugin's other features, such as generated mazes and locks and keys.
 
