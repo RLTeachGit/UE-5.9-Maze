@@ -47,6 +47,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup")
 	bool bShowOnMap = true;
 
+	/** What this is called in messages. Leave empty to use the class name, such as Coin. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup")
+	FString PickupName;
+
+	/** What it is worth: points, coins, health, whatever your game counts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup")
+	int32 Value = 1;
+
+	/** Anything special it does, in words, such as "Double jump" or "Shield". Leave empty for none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup")
+	FString SpecialPower;
+
+	/** Pickup Name, or the class name when that is empty. */
+	UFUNCTION(BlueprintPure, Category = "Pickup")
+	FString GetPickupName() const;
+
+	/**
+	 * What this pickup does to whoever collected it. The pickup decides, not the player.
+	 * Left alone it tells a Maze Character to Collect it. Override it in a Blueprint child to do something
+	 * of its own instead, for example a potion that calls Heal on the player with its Value.
+	 */
+	UFUNCTION(BlueprintNativeEvent, Category = "Pickup")
+	void ApplyTo(AActor* ByWhom);
+	virtual void ApplyTo_Implementation(AActor* ByWhom);
+
 	/** Collect this now. Returns false if it was already collected or Can Be Picked Up said no. */
 	UFUNCTION(BlueprintCallable, Category = "Pickup")
 	bool PickUp(AActor* ByWhom);
@@ -89,7 +114,19 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Pickup")
 	TObjectPtr<USceneComponent> SceneRoot;
 
-	/** The default touch area. Resize it, or add your own collider in a Blueprint child. */
+	/**
+	 * A movable point to hang your meshes, lights and effects on. The actor's own origin is where the level puts it
+	 * (the middle of the tile, at floor level) and cannot be moved inside the Blueprint, but this can: select Visuals
+	 * in a Blueprint child, add your mesh under it, then move, turn or scale Visuals to place everything at once,
+	 * for example to lift a coin off the floor and stand it on its edge.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Pickup")
+	TObjectPtr<USceneComponent> Visuals;
+
+	/**
+	 * The default touch area. It hangs on Visuals, so it moves when Visuals is moved. Resize it, move it on its own,
+	 * or add your own collider in a Blueprint child.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Pickup")
 	TObjectPtr<USphereComponent> Collider;
 

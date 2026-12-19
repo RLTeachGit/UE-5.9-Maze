@@ -15,9 +15,10 @@ class AMazeLock;
 class AMazeKey;
 class AMazePickup;
 class AMazeLockSequence;
+class UMazeKeyRingComponent;
 
 /** Test helper: subscribes to Lock and Key events the way a Blueprint would, and writes down what it hears. */
-UCLASS()
+UCLASS(HideDropdown)
 class UMazeTestListener : public UObject
 {
 	GENERATED_BODY()
@@ -42,4 +43,5 @@ public:
 	UFUNCTION() void KeyUsed(AMazeKey* Key, AMazeLock* Lock, AActor* ByWhom) { Heard.Add(TEXT("keyused")); }
 	UFUNCTION() void KeyRejected(AMazeKey* Key, AMazeLock* Lock, EMazeUnlockResult Reason, AActor* ByWhom) { Heard.Add(FString::Printf(TEXT("keyrejected:%d"), (int32)Reason)); }
 	UFUNCTION() void PickedUp(AMazePickup* Pickup, AActor* ByWhom) { Heard.Add(TEXT("pickedup")); }
+	UFUNCTION() void KeysChanged(UMazeKeyRingComponent* KeyRing) { Heard.Add(TEXT("keys")); }
 };

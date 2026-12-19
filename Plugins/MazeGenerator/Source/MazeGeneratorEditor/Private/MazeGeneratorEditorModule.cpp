@@ -10,6 +10,8 @@
 #include "Maze/MazeGrid.h"
 #include "Maze/MazeLibrary.h"
 #include "Rooms/RoomLevelActor.h"
+#include "LockAndKey/MazePickup.h"
+#include "Enemies/MazeEnemy.h"
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomFloorPlan.h"
 #include "Rooms/RoomTeleporter.h"
@@ -367,12 +369,12 @@ private:
 		Params.bBlockWindows = Actor->bBlockWindows;
 		// Keep the classes alive while the level is switched.
 		TArray<TStrongObjectPtr<UClass>> SpawnClasses;
-		for (const TSubclassOf<AActor>& Class : Actor->PickupClasses)
+		for (const TSubclassOf<AMazePickup>& Class : Actor->PickupClasses)
 		{
 			SpawnClasses.Emplace(Class.Get());
 			Params.PickupClasses.Add(Class.Get());
 		}
-		for (const TSubclassOf<AActor>& Class : Actor->EnemyClasses)
+		for (const TSubclassOf<AMazeEnemy>& Class : Actor->EnemyClasses)
 		{
 			SpawnClasses.Emplace(Class.Get());
 			Params.EnemyClasses.Add(Class.Get());

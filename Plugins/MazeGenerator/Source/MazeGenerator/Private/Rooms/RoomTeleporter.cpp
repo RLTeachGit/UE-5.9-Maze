@@ -21,6 +21,10 @@ ARoomTeleporter::ARoomTeleporter()
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
 
+	// The root is the actor's origin and cannot be moved in a Blueprint child. This can.
+	Visuals = CreateDefaultSubobject<USceneComponent>(TEXT("Visuals"));
+	Visuals->SetupAttachment(SceneRoot);
+
 	Trigger = CreateDefaultSubobject<UBoxComponent>(TEXT("Trigger"));
 	Trigger->SetupAttachment(SceneRoot);
 	Trigger->SetBoxExtent(FVector(30.0, 30.0, 100.0));

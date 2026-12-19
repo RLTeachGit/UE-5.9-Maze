@@ -18,6 +18,9 @@
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomLayoutGenerator.h"
 #include "Rooms/RoomLevelActor.h"
+#include "LockAndKey/MazePickup.h"
+#include "LockAndKey/MazeKey.h"
+#include "Enemies/MazeEnemy.h"
 #include "Rooms/RoomFloorPlan.h"
 #include "Rooms/RoomTeleporter.h"
 #include "Level/LevelMarker.h"
@@ -616,8 +619,8 @@ bool FRoomActorTest::RunTest(const FString& Parameters)
 
 			// Windows, pickups and enemies from a spreadsheet plan.
 			Rooms->DoorHeight = 220.f;
-			Rooms->PickupClasses = { ATargetPoint::StaticClass(), ATargetPoint::StaticClass() };
-			Rooms->EnemyClasses = { nullptr, ATargetPoint::StaticClass() };
+			Rooms->PickupClasses = { AMazePickup::StaticClass(), AMazeKey::StaticClass() };
+			Rooms->EnemyClasses = { nullptr, AMazeEnemy::StaticClass() };
 			TestTrue(TEXT("spreadsheet plan is used"), Rooms->BuildFromFloorPlanText(FurnishedPlan));
 			UInstancedStaticMeshComponent* Blockers = FindInstances(Rooms, TEXT("WindowBlockers"));
 			UInstancedStaticMeshComponent* PickupMarkers = FindInstances(Rooms, TEXT("PickupMarkers"));
@@ -782,8 +785,8 @@ bool FLevelMarkerTest::RunTest(const FString& Parameters)
 
 	ALevelSetup* Setup = World->SpawnActor<ALevelSetup>();
 	TestTrue(TEXT("setup is found"), ALevelSetup::Find(World, true) == Setup);
-	Setup->PickupClasses = { ATargetPoint::StaticClass() };              // P1 only
-	Setup->EnemyClasses = { nullptr, ATargetPoint::StaticClass() };      // E2 only
+	Setup->PickupClasses = { AMazePickup::StaticClass() };               // P1 only
+	Setup->EnemyClasses = { nullptr, AMazeEnemy::StaticClass() };        // E2 only
 	Setup->TeleportLevelPrefix = TEXT("Stage_");
 	Gem->ActorClass = ADefaultPawn::StaticClass();                        // P2 says for itself what it is
 
@@ -801,9 +804,9 @@ bool FLevelMarkerTest::RunTest(const FString& Parameters)
 	for (AActor* Actor : Made)
 	{
 		const FVector At = Actor->GetActorLocation();
-		Right += (Actor->IsA<ATargetPoint>() && At.Equals(Coin->GetActorLocation(), 1.0)) ? 1 : 0;                      // P1 from the list, on the floor
+		Right += (Actor->IsA<AMazePickup>() && At.Equals(Coin->GetActorLocation(), 1.0)) ? 1 : 0;                      // P1 from the list, on the floor
 		Right += (Actor->IsA<ADefaultPawn>() && At.Equals(Gem->GetActorLocation(), 1.0)) ? 1 : 0;                       // P2 from its own class
-		Right += (Actor->IsA<ATargetPoint>() && At.Equals(Guard->GetActorLocation() + FVector(0.0, 0.0, 100.0), 1.0)
+		Right += (Actor->IsA<AMazeEnemy>() && At.Equals(Guard->GetActorLocation() + FVector(0.0, 0.0, 100.0), 1.0)
 			&& FMath::IsNearlyEqual(FMath::Abs(Actor->GetActorRotation().Yaw), 180.0, 0.1)) ? 1 : 0;                      // E2 raised, facing the marker's way
 		if (const ARoomTeleporter* Teleporter = Cast<ARoomTeleporter>(Actor))
 		{

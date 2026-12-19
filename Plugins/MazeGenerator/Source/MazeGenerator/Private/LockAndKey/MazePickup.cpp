@@ -5,6 +5,7 @@
  */
 
 #include "LockAndKey/MazePickup.h"
+#include "Player/MazeCharacter.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/Pawn.h"
 
@@ -20,8 +21,13 @@ AMazePickup::AMazePickup()
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
 
+	// The root is the actor's origin and cannot be moved in a Blueprint child. This can.
+	Visuals = CreateDefaultSubobject<USceneComponent>(TEXT("Visuals"));
+	Visuals->SetupAttachment(SceneRoot);
+
 	Collider = CreateDefaultSubobject<USphereComponent>(TEXT("Collider"));
-	Collider->SetupAttachment(SceneRoot);
+	// On Visuals, so lifting the model off the floor lifts the touch area with it.
+	Collider->SetupAttachment(Visuals);
 	Collider->InitSphereRadius(60.f);
 	// Touch only: the player walks through it rather than bumping into it.
 	Collider->SetCollisionProfileName(TEXT("OverlapAllDynamic"));
@@ -83,6 +89,7 @@ bool AMazePickup::PickUp(AActor* ByWhom)
 	SetInWorld(false);
 
 	HandlePickedUp(ByWhom);
+	ApplyTo(ByWhom);
 	ReceivePickedUp(ByWhom);
 	OnPickedUp.Broadcast(this, ByWhom);
 
@@ -108,4 +115,23 @@ void AMazePickup::SetInWorld(bool bInWorld)
 	// Hidden actors are also left off the maze map.
 	SetActorHiddenInGame(!bInWorld);
 	SetActorEnableCollision(bInWorld);
+}
+
+FString AMazePickup::GetPickupName() const
+{
+	if (!PickupName.IsEmpty())
+	{
+		return PickupName;
+	}
+	FString Name = GetClass()->GetName();
+	Name.RemoveFromEnd(TEXT("_C"));
+	return Name;
+}
+
+void AMazePickup::ApplyTo_Implementation(AActor* ByWhom)
+{
+	if (AMazeCharacter* Character = Cast<AMazeCharacter>(ByWhom))
+	{
+		Character->Collect(this);
+	}
 }

@@ -5,6 +5,8 @@
  */
 
 #include "Player/MazeGameMode.h"
+#include "Blueprint/UserWidget.h"
+#include "GameFramework/PlayerController.h"
 #include "Maze/MazeActor.h"
 #include "Rooms/RoomLevelActor.h"
 #include "Level/LevelMarker.h"
@@ -43,4 +45,20 @@ void AMazeGameMode::RestartPlayer(AController* NewPlayer)
 		}
 	}
 	Super::RestartPlayer(NewPlayer);
+}
+
+void AMazeGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	UWorld* World = GetWorld();
+	APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	// Only where there is a screen to put it on.
+	if (PlayerWidgetClass && Player && Player->IsLocalController() && World->GetGameViewport())
+	{
+		PlayerWidget = CreateWidget<UUserWidget>(Player, PlayerWidgetClass);
+		if (PlayerWidget)
+		{
+			PlayerWidget->AddToViewport();
+		}
+	}
 }

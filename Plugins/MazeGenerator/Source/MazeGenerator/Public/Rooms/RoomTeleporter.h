@@ -64,6 +64,15 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Teleporter|Components")
 	TObjectPtr<USceneComponent> SceneRoot;
 
+	/**
+	 * A movable point to hang your meshes, lights and effects on. The actor's own origin is where the level puts it
+	 * (the middle of the tile, at floor level) and cannot be moved inside the Blueprint, but this can: select Visuals
+	 * in a Blueprint child, add your mesh under it, then move, turn or scale Visuals to place everything at once,
+	 * for example to lift a coin off the floor and stand it on its edge.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Teleporter|Components")
+	TObjectPtr<USceneComponent> Visuals;
+
 	/** Walking into this uses the teleporter. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Teleporter|Components")
 	TObjectPtr<UBoxComponent> Trigger;

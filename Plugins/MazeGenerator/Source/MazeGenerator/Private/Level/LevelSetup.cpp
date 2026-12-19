@@ -6,6 +6,9 @@
 
 #include "Level/LevelSetup.h"
 #include "Rooms/RoomLevelActor.h"
+#include "LockAndKey/MazePickup.h"
+#include "Enemies/MazeEnemy.h"
+#include "GameFramework/Pawn.h"
 #include "Rooms/RoomTeleporter.h"
 #include "Player/MazeCharacter.h"
 #include "Maze/MazeTypes.h"
@@ -115,11 +118,13 @@ void ALevelSetup::SpawnPickupsAndEnemies()
 		}
 
 		const bool bPickup = Kind == ELevelMarkerKind::Pickup;
-		const TArray<TSubclassOf<AActor>>& Classes = bPickup ? PickupClasses : EnemyClasses;
-		TSubclassOf<AActor> Class = Marker->ActorClass;
-		if (!Class && Classes.IsValidIndex(Marker->Number - 1))
+		const int32 Entry = Marker->Number - 1;
+		UClass* Class = Marker->ActorClass.Get();
+		if (!Class)
 		{
-			Class = Classes[Marker->Number - 1];
+			Class = bPickup
+				? (PickupClasses.IsValidIndex(Entry) ? PickupClasses[Entry].Get() : nullptr)
+				: (EnemyClasses.IsValidIndex(Entry) ? EnemyClasses[Entry].Get() : nullptr);
 		}
 		if (!Class)
 		{

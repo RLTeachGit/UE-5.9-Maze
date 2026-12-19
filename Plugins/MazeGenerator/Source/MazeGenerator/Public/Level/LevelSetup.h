@@ -14,6 +14,8 @@
 class ACharacter;
 class APlayerController;
 class ARoomTeleporter;
+class AMazePickup;
+class AMazeEnemy;
 
 /**
  * Runs the Level Markers in a level you built yourself, the way a Room Level runs the letters in a floor plan.
@@ -29,13 +31,13 @@ class MAZEGENERATOR_API ALevelSetup : public AActor
 public:
 	ALevelSetup();
 
-	/** What to make at P1, P2, P3 ... markers. The first entry is P1. */
+	/** What to make at P1, P2, P3 ... markers. The first entry is P1. Only Maze Pickup and classes based on it are listed, which includes Maze Key. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Level")
-	TArray<TSubclassOf<AActor>> PickupClasses;
+	TArray<TSubclassOf<AMazePickup>> PickupClasses;
 
-	/** What to make at E1, E2, E3 ... markers. The first entry is E1. Enemies are made 100 units above their marker. */
+	/** What to make at E1, E2, E3 ... markers. The first entry is E1. Enemies are made 100 units above their marker. Only Maze Enemy and classes based on it are listed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Level")
-	TArray<TSubclassOf<AActor>> EnemyClasses;
+	TArray<TSubclassOf<AMazeEnemy>> EnemyClasses;
 
 	/**
 	 * The start of the name of the map a T marker opens, before its number.

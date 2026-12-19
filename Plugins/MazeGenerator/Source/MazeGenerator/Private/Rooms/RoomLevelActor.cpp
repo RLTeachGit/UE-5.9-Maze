@@ -5,6 +5,8 @@
  */
 
 #include "Rooms/RoomLevelActor.h"
+#include "LockAndKey/MazePickup.h"
+#include "Enemies/MazeEnemy.h"
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomLayoutGenerator.h"
 #include "Rooms/RoomFloorPlan.h"
@@ -215,6 +217,7 @@ void ARoomLevelActor::BuildLayoutData()
 	FloorPlanProblem.Reset();
 	LayoutSettingsHash = GetLayoutSettingsHash();
 	bLayoutFromSettings = true;
+	AreaOverride.Reset();
 
 	if (FloorPlan || bUseFloorPlan)
 	{
@@ -273,6 +276,7 @@ void ARoomLevelActor::SetLayout(URoomLayout* NewLayout)
 		return;
 	}
 	Layout = NewLayout;
+	AreaOverride.Reset();
 	// Stop the level being rebuilt from the settings, which would throw this layout away.
 	bGenerateAutomatically = false;
 	bLayoutFromSettings = false;
@@ -283,17 +287,169 @@ void ARoomLevelActor::SetLayout(URoomLayout* NewLayout)
 
 void ARoomLevelActor::ShowLayout()
 {
+	// Say which layout is showing, for anything that keeps a record of where the player has been. A teleporter
+	// swaps the floor plan without changing map, and a path walked in one plan means nothing in the next.
+	// It is only a tag, so nothing here depends on who reads it.
+	static const FString AreaPrefix(TEXT("tracker_area:"));
+	Tags.RemoveAll([](const FName& Tag) { return Tag.ToString().StartsWith(AreaPrefix); });
+	const FString Area = GetAreaName();
+	Tags.Add(FName(*(AreaPrefix + Area)));
+
+	// Keep a copy of each layout shown while the game runs, so a replay can show it again later.
+	const UWorld* World = GetWorld();
+	if (Layout && AreaOverride.IsEmpty() && World && World->IsGameWorld())
+	{
+		URoomLayout* Kept = NewObject<URoomLayout>(this, NAME_None, RF_Transient);
+		Kept->CopyFrom(Layout);
+		SeenAreas.Add(Area, Kept);
+	}
+
 	ClearVisuals();
 	if (Layout)
 	{
 		BuildVisuals(Layout);
 	}
 	UpdateMarkers();
-	if (HasActorBegunPlay())
+	// During a replay the doors, pickups and enemies are put aside, not made again.
+	if (HasActorBegunPlay() && !bShowingTrackerArea)
 	{
 		SpawnDoors();
 		SpawnPickupsAndEnemies();
 	}
+}
+
+FString ARoomLevelActor::GetAreaName() const
+{
+	if (!AreaOverride.IsEmpty())
+	{
+		return AreaOverride;
+	}
+	if (!bLayoutFromSettings && Layout)
+	{
+		// A layout handed over by Set Layout has no settings behind it, so it is told apart by what is in it.
+		return FString::Printf(TEXT("custom_%08x"), FCrc::StrCrc32(*Layout->ToFloorPlanText()));
+	}
+	return FloorPlan ? FloorPlan->GetName() : FString::Printf(TEXT("layout_%08x"), GetLayoutSettingsHash());
+}
+
+URoomFloorPlan* ARoomLevelActor::FindFloorPlanNamed(const FString& Name) const
+{
+	if (FloorPlan && FloorPlan->GetName() == Name)
+	{
+		return FloorPlan;
+	}
+	for (URoomFloorPlan* Plan : TeleportFloorPlans)
+	{
+		if (Plan && Plan->GetName() == Name)
+		{
+			return Plan;
+		}
+	}
+	// A plan with that name, next to the one in use.
+	if (FloorPlan)
+	{
+		const FString Package = FPackageName::GetLongPackagePath(FloorPlan->GetPackage()->GetName()) / Name;
+		if (FPackageName::IsValidLongPackageName(Package) && FPackageName::DoesPackageExist(Package))
+		{
+			return LoadObject<URoomFloorPlan>(nullptr, *(Package + TEXT(".") + Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+	}
+	return nullptr;
+}
+
+bool ARoomLevelActor::ShowTrackerArea(const FString& Area)
+{
+	const UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld())
+	{
+		return false;
+	}
+
+	if (Area.IsEmpty())
+	{
+		// The replay is over: back to the layout that was showing, with everything that was in it.
+		if (!bShowingTrackerArea)
+		{
+			return true;
+		}
+		Layout = LayoutBeforeReplay;
+		LayoutBeforeReplay = nullptr;
+		AreaOverride = AreaBeforeReplay;
+		ShowLayout();   // Makes no doors or pickups: the ones put aside come back below.
+		bShowingTrackerArea = false;
+		for (int32 Index = 0; Index < PutAside.Num(); ++Index)
+		{
+			AActor* Actor = PutAside[Index];
+			if (IsValid(Actor))
+			{
+				Actor->SetActorHiddenInGame((PutAsideState[Index] & 1) != 0);
+				Actor->SetActorEnableCollision((PutAsideState[Index] & 2) != 0);
+				(Index < PutAsideDoors ? SpawnedDoors : SpawnedPickupsAndEnemies).Add(Actor);
+			}
+		}
+		PutAside.Reset();
+		PutAsideState.Reset();
+		PutAsideDoors = 0;
+		// A teleporter coming back under a player who has not moved must not send them off.
+		LastTeleportTime = World->GetTimeSeconds();
+		return true;
+	}
+
+	const URoomLayout* Source = nullptr;
+	if (const TObjectPtr<URoomLayout>* Seen = SeenAreas.Find(Area))
+	{
+		Source = *Seen;
+	}
+	if (!Source)
+	{
+		// Not shown yet in this game, as when a run is replayed from disk: a floor plan of that name will do.
+		if (const URoomFloorPlan* Plan = FindFloorPlanNamed(Area))
+		{
+			URoomLayout* Read = NewObject<URoomLayout>(this, NAME_None, RF_Transient);
+			FString Error;
+			if (Read->FromFloorPlanText(Plan->Text, Error))
+			{
+				Source = Read;
+			}
+		}
+	}
+	if (!Source)
+	{
+		return false;
+	}
+
+	if (!bShowingTrackerArea)
+	{
+		bShowingTrackerArea = true;
+		LayoutBeforeReplay = Layout;
+		AreaBeforeReplay = GetAreaName();
+		// Doors, pickups, enemies and teleporters step out of the way, keeping whatever state they are in.
+		PutAside.Reset();
+		PutAsideState.Reset();
+		PutAsideDoors = SpawnedDoors.Num();
+		for (const TArray<TObjectPtr<AActor>>* List : { &SpawnedDoors, &SpawnedPickupsAndEnemies })
+		{
+			for (AActor* Actor : *List)
+			{
+				PutAside.Add(Actor);
+				PutAsideState.Add(IsValid(Actor) ? ((Actor->IsHidden() ? 1 : 0) | (Actor->GetActorEnableCollision() ? 2 : 0)) : 0);
+				if (IsValid(Actor))
+				{
+					Actor->SetActorHiddenInGame(true);
+					Actor->SetActorEnableCollision(false);
+				}
+			}
+		}
+		SpawnedDoors.Reset();
+		SpawnedPickupsAndEnemies.Reset();
+	}
+
+	URoomLayout* Shown = NewObject<URoomLayout>(this, NAME_None, RF_Transient);
+	Shown->CopyFrom(Source);
+	Layout = Shown;
+	AreaOverride = Area;
+	ShowLayout();
+	return true;
 }
 
 #if WITH_EDITOR
@@ -802,8 +958,10 @@ void ARoomLevelActor::SpawnPickupsAndEnemies()
 			continue;
 		}
 		const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
-		const TArray<TSubclassOf<AActor>>& Classes = bPickup ? PickupClasses : EnemyClasses;
-		const TSubclassOf<AActor> Class = Classes.IsValidIndex(Point.Number - 1) ? Classes[Point.Number - 1] : nullptr;
+		const int32 Entry = Point.Number - 1;
+		UClass* Class = bPickup
+			? (PickupClasses.IsValidIndex(Entry) ? PickupClasses[Entry].Get() : nullptr)
+			: (EnemyClasses.IsValidIndex(Entry) ? EnemyClasses[Entry].Get() : nullptr);
 		if (!Class)
 		{
 			Missing.Add(FString::Printf(TEXT("%s%d"), bPickup ? TEXT("P") : TEXT("E"), Point.Number));
@@ -909,8 +1067,9 @@ bool ARoomLevelActor::TeleportToLevel(int32 Number)
 	{
 		return false;
 	}
-	// Arriving on top of another teleporter must not send the player straight on again.
-	if (bTeleportPending || World->GetTimeSeconds() - LastTeleportTime < TeleportCooldown)
+	// Arriving on top of another teleporter must not send the player straight on again. Nor does anything
+	// teleport while a run is being replayed.
+	if (bShowingTrackerArea || bTeleportPending || World->GetTimeSeconds() - LastTeleportTime < TeleportCooldown)
 	{
 		return true;
 	}

@@ -15,6 +15,8 @@
 class URoomLayout;
 class URoomFloorPlan;
 class ARoomTeleporter;
+class AMazePickup;
+class AMazeEnemy;
 class URoomLayoutGenerator;
 class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
@@ -96,16 +98,18 @@ public:
 	/**
 	 * What to put at P1, P2, P3 ... in a floor plan when the game starts. The first entry is P1.
 	 * Each is placed in the middle of its tile at floor level.
+	 * Only Maze Pickup and classes based on it are listed, which includes Maze Key.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
-	TArray<TSubclassOf<AActor>> PickupClasses;
+	TArray<TSubclassOf<AMazePickup>> PickupClasses;
 
 	/**
 	 * What to put at E1, E2, E3 ... in a floor plan when the game starts. The first entry is E1.
 	 * Each is placed in the middle of its tile, 100 units above the floor so a character does not start in it.
+	 * Only Maze Enemy and classes based on it are listed.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
-	TArray<TSubclassOf<AActor>> EnemyClasses;
+	TArray<TSubclassOf<AMazeEnemy>> EnemyClasses;
 
 	/**
 	 * Where T1, T2, T3 ... in a floor plan take the player. The first entry is T1.
@@ -440,6 +444,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport")
 	void MovePlayersToStart();
 
+	/**
+	 * Show a layout this level has shown before, or a floor plan, by the name in its tracker_area: tag, without
+	 * moving the players or changing which floor plan is in use. This is for replaying a run: the Player Tracker
+	 * plugin calls it by name as its ghost goes from one floor plan to the next. Doors, pickups, enemies and
+	 * teleporters are put aside while it is in use, and come back exactly as they were when it is called with an
+	 * empty name, which also puts the level back.
+	 * @return false if no layout or floor plan of that name is known.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Teleport")
+	bool ShowTrackerArea(const FString& Area);
+
+	/** True between Show Tracker Area with a name and Show Tracker Area with none. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Teleport")
+	bool IsShowingTrackerArea() const { return bShowingTrackerArea; }
+
 	/** The name of the level T-Number goes to, such as level_2. */
 	UFUNCTION(BlueprintPure, Category = "Rooms|Teleport")
 	FString GetTeleportLevelName(int32 Number) const;
@@ -590,6 +609,24 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<URoomFloorPlan> PendingTeleportPlan;
 	bool bTeleportPending = false;
+
+	// Replaying a run through layouts this level has shown.
+	URoomFloorPlan* FindFloorPlanNamed(const FString& Name) const;
+	FString GetAreaName() const;
+	/** A copy of every layout shown in this game, by its area name. */
+	UPROPERTY(Transient)
+	TMap<FString, TObjectPtr<URoomLayout>> SeenAreas;
+	/** What was in the level before the replay began. */
+	UPROPERTY(Transient)
+	TObjectPtr<URoomLayout> LayoutBeforeReplay;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> PutAside;
+	TArray<uint8> PutAsideState;
+	int32 PutAsideDoors = 0;
+	FString AreaBeforeReplay;
+	/** When set, the layout showing is called this rather than named from the settings. */
+	FString AreaOverride;
+	bool bShowingTrackerArea = false;
 	double LastTeleportTime = -100.0;
 
 	/** The settings the current layout was made from, so moving the actor does not rebuild it. */

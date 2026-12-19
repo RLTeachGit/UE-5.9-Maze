@@ -6,6 +6,9 @@
 
 #include "Player/MazeCharacter.h"
 #include "Maze/MazeTypes.h"
+#include "LockAndKey/MazePickup.h"
+#include "Enemies/MazeEnemy.h"
+#include "Engine/Engine.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InputComponent.h"
@@ -44,6 +47,11 @@ void AMazeCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	StartingHealth = Health;
+	if (Health <= 0.f)
+	{
+		Die(nullptr);
+	}
 }
 
 void AMazeCharacter::CreateInput()
@@ -171,10 +179,23 @@ void AMazeCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 	AddInputMapping();
 }
 
-void AMazeCharacter::OnForward(const FInputActionValue&) { AddMovementInput(GetActorForwardVector(), 1.f); }
-void AMazeCharacter::OnBack(const FInputActionValue&)    { AddMovementInput(GetActorForwardVector(), -1.f); }
-void AMazeCharacter::OnRight(const FInputActionValue&)   { AddMovementInput(GetActorRightVector(), 1.f); }
-void AMazeCharacter::OnLeft(const FInputActionValue&)    { AddMovementInput(GetActorRightVector(), -1.f); }
+void AMazeCharacter::OnForward(const FInputActionValue&) { Walk(GetActorForwardVector(), 1.f); }
+void AMazeCharacter::OnBack(const FInputActionValue&)    { Walk(GetActorForwardVector(), -1.f); }
+void AMazeCharacter::OnRight(const FInputActionValue&)   { Walk(GetActorRightVector(), 1.f); }
+void AMazeCharacter::OnLeft(const FInputActionValue&)    { Walk(GetActorRightVector(), -1.f); }
+
+bool AMazeCharacter::CanMove_Implementation() const
+{
+	return !bIsDead;
+}
+
+void AMazeCharacter::Walk(FVector Direction, float Amount)
+{
+	if (CanMove())
+	{
+		AddMovementInput(Direction, Amount);
+	}
+}
 
 void AMazeCharacter::OnMoveStick(const FInputActionValue& Value)
 {
@@ -182,8 +203,8 @@ void AMazeCharacter::OnMoveStick(const FInputActionValue& Value)
 	FMazeLookSettings Shape = GetLookSettings();
 	Shape.StickCurve = 1.f;
 	const FVector2D Stick = Shape.ShapeStick(Value.Get<FVector2D>());
-	AddMovementInput(GetActorForwardVector(), Stick.Y);
-	AddMovementInput(GetActorRightVector(), Stick.X);
+	Walk(GetActorForwardVector(), Stick.Y);
+	Walk(GetActorRightVector(), Stick.X);
 }
 
 void AMazeCharacter::OnMouseLook(const FInputActionValue& Value)
@@ -205,7 +226,7 @@ void AMazeCharacter::OnLookStick(const FInputActionValue& Value)
 
 void AMazeCharacter::OnJumpPressed(const FInputActionValue&)
 {
-	if (bAllowJump)
+	if (bAllowJump && CanMove())
 	{
 		Jump();
 	}
@@ -214,4 +235,176 @@ void AMazeCharacter::OnJumpPressed(const FInputActionValue&)
 void AMazeCharacter::OnJumpReleased(const FInputActionValue&)
 {
 	StopJumping();
+}
+
+// ----- Health, hits and pickups -------------------------------------------------------------------------
+
+namespace
+{
+	FString NameOf(const AActor* Actor)
+	{
+		if (!Actor)
+		{
+			return TEXT("something");
+		}
+		if (const AMazeEnemy* Enemy = Cast<AMazeEnemy>(Actor))
+		{
+			return Enemy->GetEnemyName();
+		}
+		FString Name = Actor->GetClass()->GetName();
+		Name.RemoveFromEnd(TEXT("_C"));
+		return Name;
+	}
+}
+
+void AMazeCharacter::PrintMessage(const FString& Message, FLinearColor Color) const
+{
+	if (!bPrintMessages)
+	{
+		return;
+	}
+	UE_LOG(LogMaze, Log, TEXT("%s: %s"), *GetName(), *Message);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(INDEX_NONE, 4.f, Color.ToFColor(true), Message);
+	}
+}
+
+float AMazeCharacter::TakeHit(AActor* From, float Damage, const FString& Description)
+{
+	if (bIsDead)
+	{
+		return 0.f;
+	}
+	Damage = FMath::Clamp(Damage, 0.f, 1000.f);
+	const float Blocked = FMath::Clamp(Defend(From, Damage, Description), 0.f, Damage);
+	const float Lost = FMath::Min((Damage - Blocked) / FMath::Max(DamagePerHealthPoint, 0.01f), Health);
+	Health -= Lost;
+
+	HitTaken(From, Damage, Blocked, Lost, Description);
+	if (Lost > 0.f)
+	{
+		OnHealthChanged.Broadcast(this, Health, -Lost);
+	}
+	if (Health <= 0.f)
+	{
+		Die(From);
+	}
+	return Lost;
+}
+
+void AMazeCharacter::Die(AActor* KilledBy)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	Health = 0.f;
+	bIsDead = true;
+	// Stop where it stands (it still falls if it was in the air). Looking around carries on.
+	if (!CanMove())
+	{
+		StopJumping();
+		ConsumeMovementInputVector();
+		FVector Velocity = GetCharacterMovement()->Velocity;
+		Velocity.X = 0.0;
+		Velocity.Y = 0.0;
+		GetCharacterMovement()->Velocity = Velocity;
+	}
+	Died(KilledBy);
+	OnDied.Broadcast(this, KilledBy);
+}
+
+void AMazeCharacter::SetHealth(float NewHealth, AActor* From)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	const float Before = Health;
+	Health = FMath::Max(NewHealth, 0.f);
+	if (Health != Before)
+	{
+		OnHealthChanged.Broadcast(this, Health, Health - Before);
+	}
+	if (Health <= 0.f)
+	{
+		Die(From);
+	}
+}
+
+float AMazeCharacter::Defend_Implementation(AActor* From, float Damage, const FString& Description)
+{
+	return Defence;
+}
+
+void AMazeCharacter::HitTaken_Implementation(AActor* From, float Damage, float Blocked, float HealthLost, const FString& Description)
+{
+	PrintMessage(FString::Printf(TEXT("Hit by %s (%s): damage %.0f, blocked %.0f, health lost %.1f, health now %.1f"),
+		*NameOf(From), Description.IsEmpty() ? TEXT("hit") : *Description, Damage, Blocked, HealthLost, Health), FLinearColor(1.f, 0.35f, 0.3f));
+}
+
+void AMazeCharacter::Died_Implementation(AActor* KilledBy)
+{
+	PrintMessage(FString::Printf(TEXT("Died, killed by %s"), *NameOf(KilledBy)), FLinearColor::Red);
+}
+
+float AMazeCharacter::Heal(float Amount, AActor* From)
+{
+	if (bIsDead || Amount <= 0.f)
+	{
+		return 0.f;
+	}
+	const float Before = Health;
+	Health = MaxHealth > 0.f ? FMath::Min(Health + Amount, FMath::Max(MaxHealth, Before)) : Health + Amount;
+	const float Gained = Health - Before;
+	Healed(Gained, From);
+	if (Gained > 0.f)
+	{
+		OnHealthChanged.Broadcast(this, Health, Gained);
+	}
+	return Gained;
+}
+
+void AMazeCharacter::Healed_Implementation(float Amount, AActor* From)
+{
+	PrintMessage(FString::Printf(TEXT("Healed %.1f by %s, health now %.1f"), Amount, *NameOf(From), Health), FLinearColor(0.4f, 1.f, 0.5f));
+}
+
+void AMazeCharacter::Collect_Implementation(AMazePickup* Pickup)
+{
+	if (!Pickup)
+	{
+		return;
+	}
+	FString Message = FString::Printf(TEXT("Picked up %s, value %d"), *Pickup->GetPickupName(), Pickup->Value);
+	if (!Pickup->SpecialPower.IsEmpty())
+	{
+		Message += FString::Printf(TEXT(", special power: %s"), *Pickup->SpecialPower);
+	}
+	PrintMessage(Message, FLinearColor(1.f, 0.9f, 0.3f));
+	OnCollected.Broadcast(this, Pickup);
+}
+
+void AMazeCharacter::Revive(float NewHealth)
+{
+	const float Before = Health;
+	bIsDead = false;
+	Health = NewHealth > 0.f ? NewHealth : FMath::Max(StartingHealth, 1.f);
+	if (Health != Before)
+	{
+		OnHealthChanged.Broadcast(this, Health, Health - Before);
+	}
+	Revived();
+	OnRevived.Broadcast(this);
+}
+
+void AMazeCharacter::Revived_Implementation()
+{
+	PrintMessage(FString::Printf(TEXT("Back to life, health %.1f"), Health), FLinearColor(0.4f, 1.f, 0.5f));
+}
+
+float AMazeCharacter::GetHealthFraction() const
+{
+	return FMath::Clamp(Health / (MaxHealth > 0.f ? MaxHealth : 100.f), 0.f, 1.f);
 }
