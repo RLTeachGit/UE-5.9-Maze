@@ -73,7 +73,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMazeDoorMoved, UMazeDoorMoverComp
  * Opens and closes a door. Add it below your door mesh in a Blueprint and it moves that mesh: swinging it,
  * sliding it or shrinking it away. Closing is the same movement backwards.
  *
- * It tells its actor when it has finished: select the component and add the On Opened or On Closed event.
+ * It tells its actor when it sets off and when it has finished: select the component and add the
+ * On Started Opening, On Opened, On Started Closing or On Closed event.
  * On a Maze Lock nothing needs wiring at all: it opens when the lock is unlocked and closes when it is locked.
  *
  * One mover per mesh. To move two meshes, for example a pair of doors, give each mesh its own mover.
@@ -189,6 +190,14 @@ public:
 	/** The component being moved: the one this hangs under. */
 	UFUNCTION(BlueprintPure, Category = "Door")
 	USceneComponent* GetDoor() const { return GetAttachParent(); }
+
+	/** Fires the moment the door starts to open, including when it turns round half way through closing. Good for a sound. */
+	UPROPERTY(BlueprintAssignable, Category = "Door")
+	FOnMazeDoorMoved OnStartedOpening;
+
+	/** Fires the moment the door starts to close, including when it turns round half way through opening. */
+	UPROPERTY(BlueprintAssignable, Category = "Door")
+	FOnMazeDoorMoved OnStartedClosing;
 
 	/** Fires when the door has finished opening. */
 	UPROPERTY(BlueprintAssignable, Category = "Door")

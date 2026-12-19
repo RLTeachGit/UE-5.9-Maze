@@ -396,7 +396,7 @@ Change **Mode** on the Maze Door Mover. Closing is always the same movement back
 ### Good to know
 
 - **One key opens one door.** The lock has **Consume Key** ticked, so the key is used up. Untick it on the door to let one key open every door.
-- **Knowing when it has finished.** Select the mover and press **+** beside **On Opened** or **On Closed** to get an event in the graph, for a sound or a score.
+- **Sounds and scores.** Select the mover and press **+** beside an event to get it in the graph. **On Started Opening** and **On Started Closing** fire as the door sets off, which is the moment for a sound. **On Opened** and **On Closed** fire when it has finished.
 - **No key in the player's hand.** Add **Event Unlock Failed** to the door and print a message such as "You need the gold key".
 - **Not only for locks.** Put a mover under any mesh and call **Open**, **Close** or **Toggle** on it yourself.
 

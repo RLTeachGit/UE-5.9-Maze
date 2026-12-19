@@ -213,6 +213,7 @@ Left and right are as seen from inside the room, looking out through the doorway
 | Open / Close / Toggle | Start moving. Toggle turns round a door that is half way. |
 | Set Open Amount | Jump to a position, 0 closed to 1 open. No events fire. |
 | Is Open / Is Closed / Is Moving / Get Open Amount | Where it is now. |
+| **On Started Opening** / **On Started Closing** | Fire the moment the door sets off, and again if it turns round half way. The place to play a sound. |
 | **On Opened** / **On Closed** | Fire when the door has finished moving. Select the mover in your Blueprint and press **+** beside the event to get it in the graph. |
 
 Good to know:

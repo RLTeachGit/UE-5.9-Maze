@@ -127,8 +127,13 @@ void UMazeDoorMoverComponent::MoveTowards(bool bOpen)
 			CaptureClosed();
 		}
 	}
+	else if (bOpening == bOpen)
+	{
+		return;   // Already on its way there.
+	}
 	bOpening = bOpen;
 	bMoving = true;
+	(bOpen ? OnStartedOpening : OnStartedClosing).Broadcast(this);
 
 	if (Duration <= 0.f)
 	{

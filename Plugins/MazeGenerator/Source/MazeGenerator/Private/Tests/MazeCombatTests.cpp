@@ -497,6 +497,25 @@ bool FMazeDoorMoverTest::RunTest(const FString&)
 	Slider->TickComponent(0.25f, LEVELTICK_All, nullptr);
 	TestTrue(TEXT("a smooth move starts slowly"), Second->GetPanelBox().Min.Z > 220.0 * 0.8 && Second->GetPanelBox().Min.Z < 220.0);
 
+	// It says when it sets off, once per change of direction. The slider is part way through closing here.
+	T.Listener->TakeHeard();
+	Slider->OnStartedOpening.AddDynamic(T.Listener, &UMazeCombatListener::DoorOpening);
+	Slider->OnStartedClosing.AddDynamic(T.Listener, &UMazeCombatListener::DoorClosing);
+	Slider->OnOpened.AddDynamic(T.Listener, &UMazeCombatListener::DoorOpened);
+	Slider->Close();
+	TestEqual(TEXT("already closing: nothing new to say"), T.Listener->TakeHeard(), FString());
+	Slider->Open();
+	TestEqual(TEXT("turning round says it is opening"), T.Listener->TakeHeard(), FString(TEXT("opening")));
+	Slider->Open();
+	Slider->TickComponent(5.f, LEVELTICK_All, nullptr);
+	TestEqual(TEXT("then that it opened"), T.Listener->TakeHeard(), FString(TEXT("opened")));
+	Slider->Open();
+	TestEqual(TEXT("an open door does not start opening"), T.Listener->TakeHeard(), FString());
+	Slider->Duration = 0.f;
+	Slider->Close();
+	Slider->Open();
+	TestEqual(TEXT("instant moves say they started first"), T.Listener->TakeHeard(), FString(TEXT("closing opening opened")));
+
 	// With nothing above it, it does nothing and does not fall over.
 	UMazeDoorMoverComponent* Loose = NewObject<UMazeDoorMoverComponent>(Second);
 	Loose->Duration = 0.f;
