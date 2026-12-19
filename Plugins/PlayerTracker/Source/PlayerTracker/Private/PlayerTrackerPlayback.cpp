@@ -7,6 +7,8 @@
 #include "PlayerTrackerPlayback.h"
 #include "PlayerTracker.h"
 #include "PlayerTrackerWidget.h"
+#include "PlayerTrackerStatusWidget.h"
+#include "Algo/BinarySearch.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -110,12 +112,41 @@ void APlayerTrackerPlayback::Tint(UStaticMeshComponent* Component, const FLinear
 void APlayerTrackerPlayback::Play()
 {
 	const UWorld* World = GetWorld();
-	const FPlayerTrackRecording Here = Recording.ForMap(UPlayerTracker::GetMapName(World));
-	Path = Here.Samples;
-	Events.Reset();
-	for (const FPlayerTrackEvent& Event : Here.Events)
+	const FName Here = UPlayerTracker::GetMapName(World);
+	FString Level, AreaNow;
+	UPlayerTracker::SplitMapName(Here, Level, AreaNow);
+
+	// A map that shows different layouts at different times: if it can be asked to show each one,
+	// the whole run in this map is played and the layout changes as the ghost goes.
+	AreaActor = UPlayerTracker::FindAreaActor(World);
+	bFollowing = bFollowAreas && UPlayerTracker::CanShowAreas(AreaActor.Get());
+	bChangedArea = false;
+	bWarnedArea = false;
+	ShownArea = Here;
+	SegmentStart = 0;
+	const auto Belongs = [&](FName MapName)
 	{
-		if (bShowAutomaticEvents || !Event.bAutomatic)
+		if (!bFollowing)
+		{
+			return MapName == Here;
+		}
+		FString ItsLevel, ItsArea;
+		UPlayerTracker::SplitMapName(MapName, ItsLevel, ItsArea);
+		return ItsLevel == Level;
+	};
+
+	Path.Reset();
+	for (const FPlayerTrackSample& Sample : Recording.Samples)
+	{
+		if (Belongs(Sample.MapName))
+		{
+			Path.Add(Sample);
+		}
+	}
+	Events.Reset();
+	for (const FPlayerTrackEvent& Event : Recording.Events)
+	{
+		if (Belongs(Event.MapName) && (bShowAutomaticEvents || !Event.bAutomatic))
 		{
 			Events.Add(Event);
 		}
@@ -162,6 +193,65 @@ void APlayerTrackerPlayback::Play()
 			Widget->Playback = this;
 			Widget->AddToViewport(50);
 		}
+	}
+	if (bShowStatus && PlayerController && !StatusWidget && World->GetGameViewport())
+	{
+		StatusWidget = CreateWidget<UPlayerTrackerStatusWidget>(PlayerController,
+			StatusWidgetClass ? StatusWidgetClass.Get() : UPlayerTrackerStatusWidget::StaticClass());
+		if (StatusWidget)
+		{
+			StatusWidget->ShowPlayback();
+			StatusWidget->AddToViewport(60);
+		}
+	}
+}
+
+void APlayerTrackerPlayback::ShowAreaAt(float AtTime)
+{
+	if (!bFollowing || Path.IsEmpty())
+	{
+		return;
+	}
+	// The sample the ghost has reached, or the first one before it sets off.
+	const int32 After = Algo::UpperBoundBy(Path, AtTime + UE_KINDA_SMALL_NUMBER, [](const FPlayerTrackSample& Sample) { return Sample.Time; });
+	const int32 Index = FMath::Clamp(After - 1, 0, Path.Num() - 1);
+	const FName Wanted = Path[Index].MapName;
+	int32 First = Index;
+	while (First > 0 && Path[First - 1].MapName == Wanted)
+	{
+		--First;
+	}
+	if (Wanted == ShownArea && First == SegmentStart)
+	{
+		return;
+	}
+
+	if (Wanted != ShownArea)
+	{
+		FString Level, Area;
+		UPlayerTracker::SplitMapName(Wanted, Level, Area);
+		bChangedArea = true;
+		if (!UPlayerTracker::ShowArea(AreaActor.Get(), Area) && !bWarnedArea)
+		{
+			bWarnedArea = true;
+			UE_LOG(LogPlayerTracker, Warning, TEXT("Play Back: the level could not show the layout %s, so that part of the run is drawn over the wrong one."), *Area);
+		}
+		ShownArea = Wanted;
+	}
+	// The trail only ever shows the path walked in the layout on screen, from when it was entered.
+	SegmentStart = First;
+	Trail->ClearInstances();
+	TrailNext = First;
+	bHaveTrailPoint = false;
+}
+
+void APlayerTrackerPlayback::RestoreArea()
+{
+	if (bChangedArea)
+	{
+		bChangedArea = false;
+		// No name: playback is over, put the level back as it was.
+		UPlayerTracker::ShowArea(AreaActor.Get(), FString());
 	}
 }
 
@@ -218,6 +308,8 @@ void APlayerTrackerPlayback::BuildEventMarkers()
 
 void APlayerTrackerPlayback::Refresh(bool bAnnounceEvents)
 {
+	ShowAreaAt(Time);
+
 	FVector Location;
 	FRotator Rotation;
 	const bool bHavePath = FPlayerTrackRecording::GetTransformAtTime(Path, Time, MaxGap, Location, Rotation);
@@ -235,8 +327,10 @@ void APlayerTrackerPlayback::Refresh(bool bAnnounceEvents)
 	}
 	for (int32 Index = 0; Index < EventMarkers.Num(); ++Index)
 	{
-		EventMarkers[Index]->SetVisibility(Index < Reached);
-		EventLabels[Index]->SetVisibility(Index < Reached);
+		// An event's marker belongs to the layout it happened in.
+		const bool bShow = Index < Reached && (!bFollowing || Events[Index].MapName == ShownArea);
+		EventMarkers[Index]->SetVisibility(bShow);
+		EventLabels[Index]->SetVisibility(bShow);
 	}
 	if (bAnnounceEvents)
 	{
@@ -261,7 +355,7 @@ void APlayerTrackerPlayback::UpdateTrail()
 	{
 		// Playback went backwards: start the trail again.
 		Trail->ClearInstances();
-		TrailNext = 0;
+		TrailNext = SegmentStart;
 		bHaveTrailPoint = false;
 	}
 	const FVector Lift(0.0, 0.0, TrailHeightOffset);
@@ -269,7 +363,7 @@ void APlayerTrackerPlayback::UpdateTrail()
 	{
 		const FPlayerTrackSample& Sample = Path[TrailNext];
 		const FVector Point = Sample.Location + Lift;
-		const bool bGap = TrailNext > 0 && Sample.Time - Path[TrailNext - 1].Time > MaxGap;
+		const bool bGap = TrailNext > SegmentStart && Sample.Time - Path[TrailNext - 1].Time > MaxGap;
 		if (!bHaveTrailPoint || bGap)
 		{
 			bHaveTrailPoint = true;
@@ -471,6 +565,7 @@ void APlayerTrackerPlayback::AdvancePlayback(float DeltaSeconds)
 void APlayerTrackerPlayback::StopPlayback()
 {
 	bPlaying = false;
+	RestoreArea();
 	RestoreView();
 	Destroy();
 }
@@ -495,11 +590,20 @@ void APlayerTrackerPlayback::Tick(float DeltaSeconds)
 
 void APlayerTrackerPlayback::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		RestoreArea();   // Not when the level itself is going away.
+	}
 	RestoreView();
 	if (Widget)
 	{
 		Widget->RemoveFromParent();
 		Widget = nullptr;
+	}
+	if (StatusWidget)
+	{
+		StatusWidget->RemoveFromParent();
+		StatusWidget = nullptr;
 	}
 	Super::EndPlay(EndPlayReason);
 }

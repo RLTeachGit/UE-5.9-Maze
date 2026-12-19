@@ -70,9 +70,23 @@ bool FPlayerTrackQuery::Matches(const FPlayerTrackRecording& Recording) const
 	{
 		return false;
 	}
-	if (!MapName.IsNone() && !Recording.GetMapNames().Contains(MapName))
+	if (!MapName.IsNone())
 	{
-		return false;
+		// A level's name may have an area after a colon, as in Level_1:Floor2. Either the whole name or
+		// just the level's part finds it.
+		const bool bFound = Recording.GetMapNames().ContainsByPredicate([this](const FName& Name)
+		{
+			if (Name == MapName)
+			{
+				return true;
+			}
+			FString Level, Area;
+			return Name.ToString().Split(TEXT(":"), &Level, &Area) && FName(*Level) == MapName;
+		});
+		if (!bFound)
+		{
+			return false;
+		}
 	}
 	if (!EventName.IsEmpty())
 	{
@@ -90,7 +104,15 @@ bool FPlayerTrackQuery::Matches(const FPlayerTrackRecording& Recording) const
 
 FPlayerTrackRecording FPlayerTrackRecording::ForMap(FName MapName) const
 {
+	// The part is still the same run by the same player, so it keeps the run's name and ids.
 	FPlayerTrackRecording Result;
+	Result.Name = Name;
+	Result.RunId = RunId;
+	Result.SessionId = SessionId;
+	Result.SessionName = SessionName;
+	Result.PlayerId = PlayerId;
+	Result.PlayerName = PlayerName;
+	Result.StartedAt = StartedAt;
 	Result.Duration = Duration;
 	for (const FPlayerTrackSample& Sample : Samples)
 	{

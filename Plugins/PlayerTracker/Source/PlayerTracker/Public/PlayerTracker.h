@@ -156,7 +156,38 @@ public:
 	void Advance(float DeltaSeconds, UWorld* World);
 
 	/** The name of a level, without any play-in-editor prefix. */
+	/**
+	 * The name samples and events are filed under: the map's name, and after a colon the area it is showing,
+	 * if an actor in the world carries a tag that starts with tracker_area: (see AreaTagPrefix).
+	 */
 	static FName GetMapName(const UWorld* World);
+
+	/**
+	 * Put a tag starting with this on one actor, followed by a name, to say which layout a map is showing:
+	 * tracker_area:Floor2. Change the tag when the layout changes. Playback then shows only the path recorded
+	 * in the layout that is showing, instead of every layout's path at once.
+	 */
+	static const TCHAR* const AreaTagPrefix;
+
+	/** The actor carrying the tracker_area: tag, or nothing. */
+	static AActor* FindAreaActor(const UWorld* World);
+
+	/** Level_1:Floor2 gives Level_1 and Floor2. A name with no area gives the name and nothing. */
+	static void SplitMapName(FName MapName, FString& OutLevel, FString& OutArea);
+
+	/**
+	 * Playback can follow a run through every layout of a map if the actor carrying the tag has a function
+	 * with this name, ShowTrackerArea, in C++ or in a Blueprint. It is given the name of the area to show and
+	 * must show that layout and change its tag to match. It may give back false if it does not know the area.
+	 * When playback is over it is called once more with no name: put things back as they were.
+	 */
+	static const TCHAR* const ShowAreaFunctionName;
+
+	/** True if the actor has a ShowTrackerArea function. */
+	static bool CanShowAreas(const AActor* AreaActor);
+
+	/** Calls the actor's ShowTrackerArea function. False if it has none, or it says it could not. */
+	static bool ShowArea(AActor* AreaActor, const FString& Area);
 
 private:
 	void AddSample(const AActor& Actor);

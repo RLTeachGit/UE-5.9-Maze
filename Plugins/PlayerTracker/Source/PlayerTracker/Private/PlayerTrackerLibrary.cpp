@@ -39,6 +39,27 @@ static FAutoConsoleCommandWithWorldAndArgs GTrackerStartCommand(TEXT("Tracker.St
 		}
 		UPlayerTrackerLibrary::StartTracking(World, nullptr, bSave, FString::Join(NameWords, TEXT(" ")));
 	}));
+static FAutoConsoleCommandWithWorld GTrackerStopCommand(TEXT("Tracker.Stop"), TEXT("Stop tracking."),
+	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	{
+		UPlayerTrackerLibrary::StopTracking(World);
+	}));
+static FAutoConsoleCommandWithWorld GTrackerPlayCommand(TEXT("Tracker.Play"), TEXT("Play back what has been recorded. Stops tracking first."),
+	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	{
+		UPlayerTrackerLibrary::PlayBack(World);
+	}));
+static FAutoConsoleCommandWithWorldAndArgs GTrackerEventCommand(TEXT("Tracker.Event"),
+	TEXT("Record an event where the player is: Tracker.Event Found key"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.IsEmpty())
+		{
+			UE_LOG(LogPlayerTracker, Warning, TEXT("Tracker.Event needs a name, for example: Tracker.Event Found key"));
+			return;
+		}
+		UPlayerTrackerLibrary::RecordEvent(World, FString::Join(Args, TEXT(" ")), FString(), nullptr);
+	}));
 static FAutoConsoleCommandWithWorldAndArgs GTrackerPlayFileCommand(TEXT("Tracker.PlayFile"),
 	TEXT("Play back a run saved to disk. With no name it plays the newest: Tracker.PlayFile Level_1_2026-12-19_10-30-00"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)

@@ -9,6 +9,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "PlayerTrackerTypes.h"
+#include "Templates/SubclassOf.h"
 #include "PlayerTrackerPlayback.generated.h"
 
 class UCameraComponent;
@@ -18,6 +19,7 @@ class UPlayerTrackerWidget;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+class UPlayerTrackerStatusWidget;
 
 /** What the player sees while a recording plays back. */
 UENUM(BlueprintType)
@@ -79,6 +81,27 @@ public:
 	/** Show the window that lists the events. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
 	bool bShowWindow = true;
+
+	/** Show a Playback pill at the top of the screen while this plays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
+	bool bShowStatus = true;
+
+	/** The pill to use. Leave empty for the built-in one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
+	TSubclassOf<UPlayerTrackerStatusWidget> StatusWidgetClass;
+
+	/**
+	 * When one map shows different layouts at different times, follow the run through all of them, changing the
+	 * layout as the ghost goes. This needs the actor that carries the tracker_area: tag to have a ShowTrackerArea
+	 * function; the Maze Generator plugin's Room Level has one. Without it, or with this off, only the part of the
+	 * run made in the layout that is showing now is played.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback")
+	bool bFollowAreas = true;
+
+	/** The level and area playback is showing now, as in Level_1:Floor2. */
+	UFUNCTION(BlueprintPure, Category = "Playback")
+	FName GetShownArea() const { return ShownArea; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
 	bool bShowTrail = true;
@@ -208,6 +231,17 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> EventMarkers;
 	UPROPERTY(Transient) TArray<TObjectPtr<UTextRenderComponent>> EventLabels;
 	UPROPERTY(Transient) TObjectPtr<UPlayerTrackerWidget> Widget;
+	UPROPERTY(Transient) TObjectPtr<UPlayerTrackerStatusWidget> StatusWidget;
+
+	// Following a run through a map's layouts.
+	void ShowAreaAt(float AtTime);
+	void RestoreArea();
+	TWeakObjectPtr<AActor> AreaActor;
+	bool bFollowing = false;
+	bool bChangedArea = false;
+	bool bWarnedArea = false;
+	FName ShownArea;
+	int32 SegmentStart = 0;
 
 	/** The part of the recording made in this level. */
 	TArray<FPlayerTrackSample> Path;

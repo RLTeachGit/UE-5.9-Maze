@@ -18,6 +18,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/Paths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -360,6 +361,18 @@ bool FPlayerTrackerRecordTest::RunTest(const FString&)
 
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerTrackerCommandsTest, "PlayerTracker.Commands", TrackerTestFlags)
+bool FPlayerTrackerCommandsTest::RunTest(const FString&)
+{
+	// Every command the README and the guide tell students to type must exist.
+	for (const TCHAR* Name : { TEXT("Tracker.Start"), TEXT("Tracker.Stop"), TEXT("Tracker.Play"), TEXT("Tracker.Event"),
+		TEXT("Tracker.PlayFile"), TEXT("Tracker.List"), TEXT("Tracker.Id") })
+	{
+		TestNotNull(*FString::Printf(TEXT("The console command %s exists"), Name), IConsoleManager::Get().FindConsoleObject(Name));
+	}
 	return true;
 }
 

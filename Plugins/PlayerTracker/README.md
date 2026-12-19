@@ -134,11 +134,28 @@ A roof would hide the ghost from above, and looking at a roof from an angle make
 - A roof built by the Maze Generator plugin's **Room Level** already has the tag.
 - For your own roof or ceiling: select it, find **Tags** in the Details panel (under **Actor** for the whole actor, or **Component Tags** on one component), and add `hide_in_playback`.
 
+## One map, several layouts
+
+Some games change the layout without changing the map. In this project a teleporter swaps the floor plan inside the same map. A path walked in one layout means nothing in the next, and drawn there it would run through walls and out of the rooms.
+
+So the tracker files each layout's path apart, and playback goes through the run one layout at a time: when the ghost reaches the point where the player changed layout, the level changes to that layout too, and the trail starts again. When playback ends the level is put back as it was, with the player where they were.
+
+- The Maze Generator plugin's **Room Level** does all of this for you. Its doors, pickups, enemies and teleporters are put aside during playback and come back exactly as they were.
+- In your own project, put a tag on any one actor that starts with **`tracker_area:`** followed by a name, such as `tracker_area:Floor2`, and change the tag when the layout changes. That alone keeps the paths apart; playback then shows only the layout that is showing now.
+- To have playback change the layout as well, give that actor a function called **`ShowTrackerArea`** with one **String** input. It is called with the name of the layout to show, and once more with an empty name when playback is over, to put things back. It can return a Boolean: false means it does not know that layout.
+- To play only the layout that is showing, untick **Follow Areas** on the playback.
+
+In the recording, and in searches, such a layout is called by the map's name, a colon and the area: `Level_1:level_2`. Searching by **Map Name** `Level_1` still finds it.
+
+## What is on screen
+
+While a run is being recorded a small **Tracking** pill with a blinking red dot shows at the top of the screen, and during playback a **Playback** pill with a yellow dot. To hide them, untick **Show Status** on the playback, or set **Show Status** to false on the Player Tracker Subsystem. To restyle them, make a Widget Blueprint with **Player Tracker Status Widget** as its parent and set it as **Status Widget Class**.
+
 ## Trying it without any Blueprint
 
 You can type commands while playing instead of making a Blueprint. There are two ways to type them:
 
-- **In the game:** press **F2** to open the console. (In this project F2 is set up for you. The usual key is **`**, which does not work on many keyboards, British ones included. In your own project add a key in **Project Settings > Engine > Input > Console Keys**.)
+- **In the game:** press **/** to open the console, or **F6** (on a Mac the F keys need **fn** held: **fn+F6**). (In this project both are set up for you. The usual key is **`**, which does not work on many keyboards, British ones included. In your own project add a key in **Project Settings > Engine > Input > Console Keys**.)
 - **In the editor:** open **Window > Output Log**, press **Shift+F1** to free the mouse while playing, and type in the **Cmd** box at the bottom.
 
 | Command | What it does |

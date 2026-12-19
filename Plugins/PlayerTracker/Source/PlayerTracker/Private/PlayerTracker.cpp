@@ -10,15 +10,164 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "EngineUtils.h"
+#include "GameFramework/Actor.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(PlayerTracker)
 
+namespace
+{
+	/** The text after tracker_area: in one of the actor's tags, or nothing. */
+	FString ReadAreaTag(const AActor& Actor)
+	{
+		for (const FName& Tag : Actor.Tags)
+		{
+			const FString Text = Tag.ToString();
+			if (Text.StartsWith(UPlayerTracker::AreaTagPrefix, ESearchCase::IgnoreCase))
+			{
+				return Text.RightChop(FCString::Strlen(UPlayerTracker::AreaTagPrefix));
+			}
+		}
+		return FString();
+	}
+
+	/**
+	 * The actor that says which area the world is showing. It is remembered, so asking many times a
+	 * second costs next to nothing; a world with no such actor is only searched once a second.
+	 */
+	const AActor* FindAreaActorIn(const UWorld& World)
+	{
+		static TWeakObjectPtr<const UWorld> KnownWorld;
+		static TWeakObjectPtr<const AActor> KnownActor;
+		static double NextSearch = 0.0;
+
+		const double Now = FPlatformTime::Seconds();
+		if (KnownWorld.Get() != &World)
+		{
+			KnownWorld = &World;
+			KnownActor.Reset();
+			NextSearch = 0.0;
+		}
+		if (const AActor* Actor = KnownActor.Get())
+		{
+			if (!ReadAreaTag(*Actor).IsEmpty())
+			{
+				return Actor;
+			}
+			KnownActor.Reset();
+			NextSearch = 0.0;
+		}
+		if (Now < NextSearch)
+		{
+			return nullptr;
+		}
+		NextSearch = Now + 1.0;
+		for (TActorIterator<AActor> It(&World); It; ++It)
+		{
+			if (It->Tags.Num() > 0 && !ReadAreaTag(**It).IsEmpty())
+			{
+				KnownActor = *It;
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	FString FindArea(const UWorld& World)
+	{
+		const AActor* Actor = FindAreaActorIn(World);
+		return Actor ? ReadAreaTag(*Actor) : FString();
+	}
+}
+
+const TCHAR* const UPlayerTracker::AreaTagPrefix = TEXT("tracker_area:");
+const TCHAR* const UPlayerTracker::ShowAreaFunctionName = TEXT("ShowTrackerArea");
+
+AActor* UPlayerTracker::FindAreaActor(const UWorld* World)
+{
+	return World ? const_cast<AActor*>(FindAreaActorIn(*World)) : nullptr;
+}
+
+void UPlayerTracker::SplitMapName(FName MapName, FString& OutLevel, FString& OutArea)
+{
+	const FString Whole = MapName.IsNone() ? FString() : MapName.ToString();
+	if (!Whole.Split(TEXT(":"), &OutLevel, &OutArea))
+	{
+		OutLevel = Whole;
+		OutArea.Reset();
+	}
+}
+
+bool UPlayerTracker::CanShowAreas(const AActor* AreaActor)
+{
+	return AreaActor && AreaActor->FindFunction(ShowAreaFunctionName) != nullptr;
+}
+
+bool UPlayerTracker::ShowArea(AActor* AreaActor, const FString& Area)
+{
+	UFunction* Function = AreaActor ? AreaActor->FindFunction(ShowAreaFunctionName) : nullptr;
+	if (!Function)
+	{
+		return false;
+	}
+	// The function may be written in C++ or in a Blueprint, so it is called by name: one text input,
+	// and if it gives back a true or false, that is whether it could show the area.
+	FStrProperty* Input = nullptr;
+	FBoolProperty* Output = nullptr;
+	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+	{
+		const bool bOut = It->HasAnyPropertyFlags(CPF_ReturnParm)
+			|| (It->HasAnyPropertyFlags(CPF_OutParm) && !It->HasAnyPropertyFlags(CPF_ReferenceParm | CPF_ConstParm));
+		if (bOut)
+		{
+			Output = Output ? Output : CastField<FBoolProperty>(*It);
+		}
+		else
+		{
+			Input = Input ? Input : CastField<FStrProperty>(*It);
+		}
+	}
+	if (!Input)
+	{
+		UE_LOG(LogPlayerTracker, Warning, TEXT("%s: %s needs one text input, the name of the area to show."), *AreaActor->GetName(), ShowAreaFunctionName);
+		return false;
+	}
+
+	uint8* Params = static_cast<uint8*>(FMemory_Alloca(FMath::Max<int32>(Function->ParmsSize, 1)));
+	FMemory::Memzero(Params, Function->ParmsSize);
+	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+	{
+		It->InitializeValue_InContainer(Params);
+	}
+	Input->SetPropertyValue_InContainer(Params, Area);
+	AreaActor->ProcessEvent(Function, Params);
+	const bool bShown = Output ? Output->GetPropertyValue_InContainer(Params) : true;
+	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+	{
+		It->DestroyValue_InContainer(Params);
+	}
+	return bShown;
+}
+
 FName UPlayerTracker::GetMapName(const UWorld* World)
 {
-	return World ? FName(*UWorld::RemovePIEPrefix(World->GetMapName())) : NAME_None;
+	if (!World)
+	{
+		return NAME_None;
+	}
+	// One map can show different layouts at different times. An actor tagged tracker_area:<name> says which
+	// one is showing, and that name is added on, so each layout's path is kept apart like a level of its own.
+	FString Name = UWorld::RemovePIEPrefix(World->GetMapName());
+	const FString Area = FindArea(*World);
+	if (!Area.IsEmpty())
+	{
+		Name += TEXT(":") + Area;
+	}
+	return FName(*Name);
 }
 
 void UPlayerTracker::StartTracking(AActor* Actor, bool bClearRecording, bool bSaveToDisk, const FString& NewSessionName)
