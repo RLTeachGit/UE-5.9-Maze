@@ -21,6 +21,7 @@ Everything works from Blueprints and the editor. You do not need to write any C+
 - [Part 1: Draw a level in Excel](#part-1-draw-a-level-in-excel)
 - [Part 2: Build your own level](#part-2-build-your-own-level)
 - [Controls and look settings](#controls-and-look-settings)
+- [Player Tracker: record and replay a run](#player-tracker-record-and-replay-a-run)
 - [Quick reference](#quick-reference)
 - [More documentation](#more-documentation)
 - [Licence](#licence)
@@ -282,6 +283,107 @@ If looking around feels too fast, too slow or too twitchy, change it once for th
 | Up and down are the wrong way round | Tick Invert Look Up Down. |
 
 > To give one character different settings from the rest, untick **Use Project Look Settings** on that character and fill in its own **Look** settings.
+
+## Player Tracker: record and replay a run
+
+The **Player Tracker** plugin records where the player goes and what they do, and plays it back. Use it to see how your level is really played: where players wander, how long they take, what they find and in what order. It works with both kinds of level, and in your own projects too.
+
+![Playback in the Follow view](Plugins/PlayerTracker/Docs/playback_follow.jpg)
+
+*Playback in the Follow view. A blue ghost walks the recorded path leaving a trail, a yellow marker appears at each event, and the window lists the events with their times. The roof is hidden while it plays.*
+
+### The four nodes
+
+Right-click in any Blueprint graph and type the name. There is nothing to place in the level.
+
+| Node | When to call it | What it does |
+|---|---|---|
+| Start Tracking | The player's Event BeginPlay | Starts recording where the player goes. |
+| Record Event | Wherever something happens | Writes down a name and details, stamped with the time and the place. |
+| Stop Tracking | When the run is over | Stops recording. |
+| Play Back | When you want to watch | Replays the path and the events in the level. |
+
+### Step 1: start tracking
+
+1. Open your player Blueprint (or the Level Blueprint).
+2. From **Event BeginPlay**, drag out a wire and add **Start Tracking**.
+3. Leave **Actor** empty. Empty means *follow the player*.
+4. Tick **Save To Disk** to keep the run to watch another day.
+5. Type a **Session Name** if you want one, such as *Playtest 3*. It is kept with the run so you can find it again.
+
+### Step 2: record events
+
+Add **Record Event** wherever something worth knowing happens, in any Blueprint: the player, a door, a key, an enemy.
+
+| Pin | What to put in it | Example |
+|---|---|---|
+| Name | A short name for what happened | Opened door |
+| Details | Anything else worth saying. May be empty | North door |
+| Where | The actor it happened at. Leave empty to use where the player is | Self, in the door's Blueprint |
+
+### Step 3: stop and play back
+
+1. Decide what ends the run: reaching the goal, a key press, a timer.
+2. From that event add **Stop Tracking**, then **Play Back**.
+3. Choose a **Speed** (1 is the speed it was recorded at) and a **View**.
+
+| View | What you see |
+|---|---|
+| Follow | The camera follows the ghost from above and behind. The player cannot move until playback ends. |
+| Top Down | The camera looks straight down on the ghost. The player cannot move until playback ends. |
+| Player View | You keep your own view and can walk about while the ghost replays. |
+
+Playback closes itself a few seconds after the end and gives the player their view back.
+
+![Playback in the Top Down view](Plugins/PlayerTracker/Docs/playback_top_down.jpg)
+
+*The same run in the Top Down view, replayed from disk.*
+
+### Keeping runs and finding them again
+
+With **Save To Disk** ticked, each run is written to its own file as it is played, in the project's `Saved/PlayerTracker` folder. Open the level it was recorded in and use **Play Back From Disk** to watch it; leave **File Name** empty for the newest run.
+
+Every run carries ids so runs can be told apart, even when they come from many computers.
+
+| Id | What it identifies | When a new one is made |
+|---|---|---|
+| Player Id | The player | Once on each computer, then kept. |
+| Session Id | One launch of the game | Each time the game starts, or each Play in the editor. |
+| Run Id | One run, from Start Tracking to Stop Tracking | Every run. |
+
+The ids are random and say nothing about who the player is. To keep a real name too, set **Player Name** on the tracker (from **Get Player Tracker**) before Start Tracking.
+
+**Find Saved Runs** searches the saved runs. Right-click its Query pin, choose **Split Struct Pin**, and fill in only the parts you care about: a Player Id, a Session Id or Session Name, a level, or part of an event name such as *key*. Connect a result's **Name** to Play Back From Disk to watch that run.
+
+### Roofs and ceilings
+
+A roof would hide the ghost from above. In the Follow and Top Down views, anything with the tag `hide_in_playback` is hidden while playback runs and shown again afterwards. A Room Level's roof already has the tag. For your own roof or ceiling, select it and add `hide_in_playback` under **Tags** in the Details panel.
+
+### Trying it without a Blueprint
+
+While playing, press **F2** to open the console and type a command. In the editor you can also type in the **Cmd** box at the bottom of **Window > Output Log**; press **Shift+F1** first to free the mouse.
+
+| Command | What it does |
+|---|---|
+| `Tracker.Start` | Start tracking the player. |
+| `Tracker.Start save Playtest 3` | Start tracking, keep the run on disk, and name the session Playtest 3. |
+| `Tracker.Event Found key` | Record an event called Found key. |
+| `Tracker.Stop` | Stop tracking. |
+| `Tracker.Play` | Play back. |
+| `Tracker.PlayFile` | Play back the newest run on disk. |
+| `Tracker.List` | List the runs on disk in the Output Log. |
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| Play Back does nothing | The Output Log says nothing was recorded in this level. Call Start Tracking first, in this level. |
+| The ghost seems to be in the wrong place | You are looking at a roof from an angle. Give the roof the `hide_in_playback` tag. |
+| Play Back From Disk shows nothing | The run was recorded in another level. Open that level and try again. |
+| The first level is missing after a teleporter | Start Tracking was called again in the next level. Call it once, or untick Clear Recording. |
+| F2 does nothing in your own project | Add a key in Project Settings > Engine > Input > Console Keys. |
+
+Every node and setting, and how to add the plugin to your own project, is in the [Player Tracker README](Plugins/PlayerTracker/README.md).
 
 ## Quick reference
 

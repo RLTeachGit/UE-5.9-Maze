@@ -196,7 +196,8 @@ class HandBuiltDiagram(Flowable):
 
 def picture(name, max_width, max_height, caption=None):
     """A picture from the images folder, or nothing if it is not there."""
-    path = os.path.join(IMAGES, name)
+    # A name with a folder in it is taken from the project folder, so pictures kept with a plugin are not copied.
+    path = os.path.join(IMAGES, name) if os.path.dirname(name) == "" else os.path.join(os.path.dirname(IMAGES), "..", name)
     if not os.path.exists(path):
         return []
     with PILImage.open(path) as image:
@@ -243,6 +244,7 @@ def build():
               table([["Part 1", "Draw it in Excel", "Type one letter in each cell and Unreal builds the walls, floors, doors and windows for you."],
                      ["Part 2", "Build it yourself", "Make the level by hand in Unreal, then drop markers on the floor for the start, goal, pickups, enemies and teleporters."],
                      ["Controls", "Look settings", "The controls, and how to change how fast the mouse and joystick look around."],
+                     ["Tracking", "Player Tracker", "Record where the player goes and what they do, then play it back."],
                      ["Part 3", "Quick reference", "Every letter and setting."]],
                     [20 * mm, 38 * mm, width - 58 * mm], header=False),
               PageBreak()]
@@ -469,6 +471,96 @@ def build():
               Spacer(1, 3 * mm),
               p("To give one character different settings from the rest, untick <b>Use Project Look Settings</b> on that character "
                 "and fill in its own <b>Look</b> settings.", TIP),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Player Tracker
+    story += [p("Player Tracker: record and replay a run", H1),
+              p("The <b>Player Tracker</b> plugin records where the player goes and what they do, and plays it back. "
+                "Use it to see how your level is really played: where players wander, how long they take, "
+                "what they find and in what order. It works with both kinds of level, and in your own projects too.")]
+    story += picture("Plugins/PlayerTracker/Docs/playback_follow.jpg", width * 0.85, 66 * mm,
+                     "Playback in the Follow view. A blue ghost walks the recorded path leaving a trail, a yellow marker appears "
+                     "at each event, and the window lists the events with their times. The roof is hidden while it plays.")
+    story += [p("The four nodes", H2),
+              p("Right-click in any Blueprint graph and type the name. There is nothing to place in the level."),
+              table([["Node", "When to call it", "What it does"],
+                     ["Start Tracking", "The player's Event BeginPlay", "Starts recording where the player goes."],
+                     ["Record Event", "Wherever something happens", "Writes down a name and details, stamped with the time and the place."],
+                     ["Stop Tracking", "When the run is over", "Stops recording."],
+                     ["Play Back", "When you want to watch", "Replays the path and the events in the level."]],
+                    [32 * mm, 50 * mm, width - 82 * mm]),
+              p("Step 1: start tracking", H2),
+              steps([
+                  "Open your player Blueprint (or the Level Blueprint).",
+                  "From <b>Event BeginPlay</b>, drag out a wire and add <b>Start Tracking</b>.",
+                  "Leave <b>Actor</b> empty. Empty means <i>follow the player</i>.",
+                  "Tick <b>Save To Disk</b> to keep the run to watch another day.",
+                  "Type a <b>Session Name</b> if you want one, such as <i>Playtest 3</i>. It is kept with the run so you can find it again.",
+              ]),
+              KeepTogether([p("Step 2: record events", H2),
+              p("Add <b>Record Event</b> wherever something worth knowing happens, in any Blueprint: the player, a door, a key, an enemy."),
+              table([["Pin", "What to put in it", "Example"],
+                     ["Name", "A short name for what happened", "Opened door"],
+                     ["Details", "Anything else worth saying. May be empty", "North door"],
+                     ["Where", "The actor it happened at. Leave empty to use where the player is", "Self, in the door's Blueprint"]],
+                    [22 * mm, width - 82 * mm, 60 * mm])]),
+              p("Step 3: stop and play back", H2),
+              steps([
+                  "Decide what ends the run: reaching the goal, a key press, a timer.",
+                  "From that event add <b>Stop Tracking</b>, then <b>Play Back</b>.",
+                  "Choose a <b>Speed</b> (1 is the speed it was recorded at) and a <b>View</b>.",
+              ]),
+              table([["View", "What you see"],
+                     ["Follow", "The camera follows the ghost from above and behind. The player cannot move until playback ends."],
+                     ["Top Down", "The camera looks straight down on the ghost. The player cannot move until playback ends."],
+                     ["Player View", "You keep your own view and can walk about while the ghost replays."]],
+                    [28 * mm, width - 28 * mm]),
+              Spacer(1, 3 * mm),
+              p("Playback closes itself a few seconds after the end and gives the player their view back.", SMALL)]
+    story += picture("Plugins/PlayerTracker/Docs/playback_top_down.jpg", width * 0.8, 44 * mm,
+                     "The same run in the Top Down view, replayed from disk.")
+    story += [p("Keeping runs and finding them again", H2),
+              p("With <b>Save To Disk</b> ticked, each run is written to its own file as it is played, in the project's "
+                "<b>Saved/PlayerTracker</b> folder. Open the level it was recorded in and use <b>Play Back From Disk</b> to watch it; "
+                "leave <b>File Name</b> empty for the newest run."),
+              p("Every run carries ids so runs can be told apart, even when they come from many computers."),
+              table([["Id", "What it identifies", "When a new one is made"],
+                     ["Player Id", "The player", "Once on each computer, then kept."],
+                     ["Session Id", "One launch of the game", "Each time the game starts, or each Play in the editor."],
+                     ["Run Id", "One run, from Start Tracking to Stop Tracking", "Every run."]],
+                    [26 * mm, 72 * mm, width - 98 * mm]),
+              Spacer(1, 3 * mm),
+              p("The ids are random and say nothing about who the player is. To keep a real name too, set <b>Player Name</b> "
+                "on the tracker (from <b>Get Player Tracker</b>) before Start Tracking.", SMALL),
+              p("<b>Find Saved Runs</b> searches the saved runs. Right-click its Query pin, choose <b>Split Struct Pin</b>, and fill in "
+                "only the parts you care about: a Player Id, a Session Id or Session Name, a level, or part of an event name such as "
+                "<i>key</i>. Connect a result's <b>Name</b> to Play Back From Disk to watch that run."),
+              p("Roofs and ceilings", H2),
+              p("A roof would hide the ghost from above. In the Follow and Top Down views, anything with the tag "
+                "<b>hide_in_playback</b> is hidden while playback runs and shown again afterwards. A Room Level's roof already has the tag. "
+                "For your own roof or ceiling, select it and add <b>hide_in_playback</b> under <b>Tags</b> in the Details panel."),
+              p("Trying it without a Blueprint", H2),
+              p("While playing, press <b>F2</b> to open the console and type a command. In the editor you can also type in the "
+                "<b>Cmd</b> box at the bottom of <b>Window &gt; Output Log</b>; press <b>Shift+F1</b> first to free the mouse."),
+              table([["Command", "What it does"],
+                     ["Tracker.Start", "Start tracking the player."],
+                     ["Tracker.Start save Playtest 3", "Start tracking, keep the run on disk, and name the session Playtest 3."],
+                     ["Tracker.Event Found key", "Record an event called Found key."],
+                     ["Tracker.Stop", "Stop tracking."],
+                     ["Tracker.Play", "Play back."],
+                     ["Tracker.PlayFile", "Play back the newest run on disk."],
+                     ["Tracker.List", "List the runs on disk in the Output Log."]],
+                    [58 * mm, width - 58 * mm]),
+              p("If something goes wrong", H2),
+              table([["What you see", "What to do"],
+                     ["Play Back does nothing", "The Output Log says nothing was recorded in this level. Call Start Tracking first, in this level."],
+                     ["The ghost seems to be in the wrong place", "You are looking at a roof from an angle. Give the roof the hide_in_playback tag."],
+                     ["Play Back From Disk shows nothing", "The run was recorded in another level. Open that level and try again."],
+                     ["The first level is missing after a teleporter", "Start Tracking was called again in the next level. Call it once, or untick Clear Recording."],
+                     ["F2 does nothing in your own project", "Add a key in Project Settings > Engine > Input > Console Keys."]],
+                    [62 * mm, width - 62 * mm]),
+              Spacer(1, 3 * mm),
+              p("Every node and setting, and how to add the plugin to your own project, is in <b>Plugins/PlayerTracker/README.md</b>.", SMALL),
               PageBreak()]
 
     # ----------------------------------------------------------------- Part 3
