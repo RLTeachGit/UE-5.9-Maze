@@ -90,7 +90,9 @@ def place_dome(material):
     component = actor.get_editor_property("static_mesh_component")
     component.set_editor_property("static_mesh", sphere)
     component.set_material(0, material)
-    component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    # The profile is what gets saved with the level. With collision left on, the game sees the player
+    # starting inside a solid ball and moves them out to its surface, 10 km away.
+    component.set_collision_profile_name("NoCollision")
     component.set_cast_shadow(False)
     return actor
 

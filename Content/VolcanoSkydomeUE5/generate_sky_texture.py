@@ -43,13 +43,19 @@ for _ in range(430):
     x, y = rng.randrange(W), rng.randrange(80, 390)
     if rng.random() < .72:
         r = 1 if rng.random() < .9 else 2
-        d.ellipse((x-r, y-r, x+r, y+r), fill=(255, 220, 190, rng.randrange(65, 190)))
+        fill = (255, 220, 190, rng.randrange(65, 190))
+        # Drawn again one image-width to each side, so a star on the edge is whole where the edges join.
+        for dx in (-W, 0, W):
+            d.ellipse((x+dx-r, y-r, x+dx+r, y+r), fill=fill)
 # Distant ash clouds; translucent bands across the sky.
 for k in range(18):
     y = 320 + k * 18
     x = rng.randrange(-W, W)
-    d.ellipse((x, y, x + rng.randrange(280, 800), y + rng.randrange(32, 100)),
-              fill=(35, 18, 51, rng.randrange(12, 30)))
+    cw, ch = rng.randrange(280, 800), rng.randrange(32, 100)
+    fill = (35, 18, 51, rng.randrange(12, 30))
+    # A cloud that runs off one edge carries on from the other, or it shows as a hard join in the dome.
+    for dx in (-W, 0, W):
+        d.ellipse((x + dx, y, x + dx + cw, y + ch), fill=fill)
 # Distant ridgeline and foreground volcanic cones. The edges meet for a seamless wrap.
 ridge = [(0, 738), (100, 702), (205, 724), (330, 660), (460, 708),
          (610, 678), (760, 726), (930, 674), (1100, 720), (1280, 665),
