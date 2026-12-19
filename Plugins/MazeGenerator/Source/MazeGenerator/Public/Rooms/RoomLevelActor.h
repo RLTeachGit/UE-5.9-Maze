@@ -96,6 +96,13 @@ public:
 	TSubclassOf<AActor> DoorClass;
 
 	/**
+	 * Stretch each door from Door Class to fill its doorway, however wide the doorway is. See Fit Door To Opening.
+	 * Turn this off if your door Blueprint sizes itself.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	bool bFitDoorsToDoorways = true;
+
+	/**
 	 * What to put at P1, P2, P3 ... in a floor plan when the game starts. The first entry is P1.
 	 * Each is placed in the middle of its tile at floor level.
 	 * Only Maze Pickup and classes based on it are listed, which includes Maze Key.
@@ -389,6 +396,19 @@ public:
 	/** Size of a doorway's opening: X is the thickness of the wall, Y the width and Z the height. */
 	UFUNCTION(BlueprintPure, Category = "Rooms|Doors")
 	FVector GetDoorwaySize(int32 DoorwayIndex) const;
+
+	/**
+	 * Stretches and moves a door so its meshes exactly fill an opening: as wide as the doorway, as tall as the
+	 * doorway, standing on the floor in the middle of the wall. Opening Size is what Get Doorway Size returns
+	 * (X the thickness of the wall, Y the width, Z the height). A door thicker than the wall is thinned to fit;
+	 * a thinner one is left as thin as it is.
+	 *
+	 * If the door has a component called Visuals (every Maze Lock does), that is what is stretched, so the meshes
+	 * under it change and the touch area does not. Otherwise the whole actor is stretched.
+	 * Returns false if the door has no mesh to measure.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Doors")
+	static bool FitDoorToOpening(AActor* Door, FVector OpeningSize);
 
 	/** Remove any doors made from Door Class and make them again. This happens by itself when the game starts. */
 	UFUNCTION(BlueprintCallable, Category = "Rooms|Doors")

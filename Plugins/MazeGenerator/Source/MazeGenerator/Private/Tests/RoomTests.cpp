@@ -26,6 +26,7 @@
 #include "Level/LevelMarker.h"
 #include "Level/LevelSetup.h"
 #include "Map/MazeMapData.h"
+#include "MazeCombatTestTypes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -557,6 +558,35 @@ bool FRoomActorTest::RunTest(const FString& Parameters)
 			Rooms->SpawnDoors();
 			TestEqual(TEXT("doors are removed"), Rooms->GetSpawnedDoors().Num(), 0);
 			TestTrue(TEXT("old door actors are destroyed"), Doors.Num() > 0 && !IsValid(Doors[0]));
+
+			// A door is stretched to fill its doorway: here a 50 cube half in the floor becomes 25 x 100 x 220 standing on it.
+			Rooms->DoorClass = AMazeTestDoor::StaticClass();
+			Rooms->SpawnDoors();
+			AMazeTestDoor* Fitted = Rooms->GetSpawnedDoors().Num() > 0 ? Cast<AMazeTestDoor>(Rooms->GetSpawnedDoors()[0]) : nullptr;
+			if (TestNotNull(TEXT("a lock can be the door"), Fitted))
+			{
+				FBox Box = Fitted->GetPanelBox();
+				TestTrue(TEXT("door fills the doorway"), Box.Min.Equals(FVector(-12.5, -50.0, 0.0), 0.5) && Box.Max.Equals(FVector(12.5, 50.0, 220.0), 0.5));
+				TestTrue(TEXT("touch area is not stretched"), Fitted->GetTouchAreaScale().Equals(FVector::OneVector, 0.001));
+				TestTrue(TEXT("door actor stays in its doorway"), Fitted->GetActorLocation().Equals(Rooms->GetDoorwayTransform(0).GetLocation(), 1.0));
+				// A wider, lower opening in a thicker wall: width and height follow, a thin door is not made fatter.
+				TestTrue(TEXT("fits again"), ARoomLevelActor::FitDoorToOpening(Fitted, FVector(200.0, 300.0, 100.0)));
+				Box = Fitted->GetPanelBox();
+				TestTrue(TEXT("door fills the new opening"), Box.Min.Equals(FVector(-12.5, -150.0, 0.0), 0.5) && Box.Max.Equals(FVector(12.5, 150.0, 100.0), 0.5));
+			}
+			TestFalse(TEXT("no door"), ARoomLevelActor::FitDoorToOpening(nullptr, FVector(25.0, 100.0, 220.0)));
+			// Switched off, the door is left as its Blueprint made it.
+			Rooms->bFitDoorsToDoorways = false;
+			Rooms->SpawnDoors();
+			Fitted = Rooms->GetSpawnedDoors().Num() > 0 ? Cast<AMazeTestDoor>(Rooms->GetSpawnedDoors()[0]) : nullptr;
+			TestTrue(TEXT("door left alone when fitting is off"), Fitted && Fitted->GetPanelBox().GetSize().Equals(FVector(50.0), 0.5));
+			// A door with no Visuals is stretched as a whole. A target point has nothing to measure.
+			Rooms->bFitDoorsToDoorways = true;
+			Rooms->DoorClass = ATargetPoint::StaticClass();
+			Rooms->SpawnDoors();
+			TestTrue(TEXT("a door with no mesh is left alone"), Rooms->GetSpawnedDoors().Num() > 0 && Rooms->GetSpawnedDoors()[0]->GetActorScale3D().Equals(FVector::OneVector));
+			Rooms->DoorClass = nullptr;
+			Rooms->SpawnDoors();
 
 			// Roof and the lights under it.
 			Rooms->bRoof = true;

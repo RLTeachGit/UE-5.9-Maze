@@ -241,6 +241,7 @@ The **Room Level** actor builds a set of rooms joined by corridors. Drag it into
 | Roof | off | Puts a roof on, and hangs a light in every room and along the corridors |
 | Floor Plan | none | A Room Floor Plan asset to build instead of generating rooms |
 | Door Class | none | An actor to put in every doorway when the game starts |
+| Fit Doors To Doorways | on | Stretches each door from Door Class to fill its doorway |
 | Pickup Classes | empty | What to make at `P1`, `P2`, ... in a floor plan |
 | Enemy Classes | empty | What to make at `E1`, `E2`, ... in a floor plan |
 | Generator | Scattered Rooms | How the rooms are laid out |
@@ -256,6 +257,10 @@ The built-in generator scatters the rooms, joins each one to its nearest neighbo
 Every place a corridor meets a room is a **doorway**: a gap in the wall, left empty for a door.
 
 - **Easiest:** set **Door Class** to your door Blueprint (for example a `BP_Door` based on Maze Lock). One is spawned in the middle of each doorway at floor level, with its forward (X) direction pointing out of the room. Override **Door Spawned** in a Blueprint child of Room Level Actor to set each one up, for example to give each door a different Key ID.
+
+  With **Fit Doors To Doorways** on (the default), each door is stretched and moved so its meshes exactly fill the opening: as wide and as tall as the doorway, standing on the floor in the middle of the wall. A plain Cube under **Visuals** is enough; you do not work out any scale. A door thicker than the wall is thinned to fit, and a thinner one is left as it is. On a Maze Lock only **Visuals** is stretched, so the touch area keeps its size. An actor with no component called Visuals is stretched as a whole. The same happens to doors made by **Bake To Level**.
+
+  Because Visuals ends up stretched by different amounts each way, turning a mesh that hangs under it will skew the mesh. To swing a door open, either turn **Visuals** itself, or switch Fit Doors To Doorways off and size the door yourself. You can also call **Fit Door To Opening** on any actor, with the size from **Get Doorway Size**.
 - **By hand:** `Get Doorways` lists them, and `Get Doorway Transform` and `Get Doorway Size` say where each one is and how big the opening is, so you can spawn whatever you like.
 
 A doorway is as deep as the Wall Thickness (25 units by default), so a door mesh should be about that deep, as wide as Door Width (100 units per tile), and as tall as Door Height. `Get Doorway Size` gives the exact opening.

@@ -10,6 +10,11 @@
 #include "Player/MazeCharacter.h"
 #include "LockAndKey/MazePickup.h"
 #include "Enemies/MazeEnemy.h"
+#include "LockAndKey/MazeLock.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/BoxComponent.h"
+#include "Engine/StaticMesh.h"
+#include "UObject/ConstructorHelpers.h"
 #include "MazeCombatTestTypes.generated.h"
 
 /** Test helper: a player that overrides the events the way a Blueprint child would, and writes down what it is told. */
@@ -63,6 +68,33 @@ public:
 			Character->Heal(Value, this);
 		}
 	}
+};
+
+/** Test helper: a door the way a student would first make one, a plain cube under Visuals, the wrong size and half in the floor. */
+UCLASS(NotBlueprintable, NotPlaceable, HideDropdown)
+class AMazeTestDoor : public AMazeLock
+{
+	GENERATED_BODY()
+
+public:
+	AMazeTestDoor()
+	{
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+		Panel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Panel"));
+		Panel->SetupAttachment(Visuals);
+		Panel->SetStaticMesh(CubeMesh.Object);
+		Panel->SetRelativeScale3D(FVector(0.5, 0.5, 0.5));
+	}
+
+	/** The panel's box in the door's own space. */
+	FBox GetPanelBox() const
+	{
+		return Panel->CalcBounds(Panel->GetComponentTransform().GetRelativeTransform(GetActorTransform())).GetBox();
+	}
+	FVector GetTouchAreaScale() const { return TouchArea->GetComponentScale(); }
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Panel;
 };
 
 /** Test helper: hears the delegates. */

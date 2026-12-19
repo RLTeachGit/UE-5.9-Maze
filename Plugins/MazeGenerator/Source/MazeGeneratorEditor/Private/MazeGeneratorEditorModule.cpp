@@ -361,6 +361,7 @@ private:
 		Params.FloorMaterial = FloorMaterial.Get();
 		Params.RoofMaterial = RoofMaterial.Get();
 		Params.DoorClass = DoorClass.Get();
+		Params.bFitDoors = Actor->bFitDoorsToDoorways;
 		Params.WallThickness = Actor->GetWallThickness();
 		Params.TeleporterClass = Actor->TeleporterClass.Get();
 		Params.TeleportLevelPrefix = Actor->TeleportLevelPrefix;

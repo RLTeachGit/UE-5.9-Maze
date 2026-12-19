@@ -54,6 +54,8 @@ struct FRoomBakeParams
 	UMaterialInterface* RoofMaterial = nullptr;
 	/** Optional actor to put in every doorway, as well as the doorway markers. */
 	UClass* DoorClass = nullptr;
+	/** Stretch each door to fill its doorway. */
+	bool bFitDoors = true;
 	/** Thickness of the walls. Less than the tile size builds them through the middle of the wall tiles. */
 	float WallThickness = 25.f;
 	float WindowBottom = 100.f;

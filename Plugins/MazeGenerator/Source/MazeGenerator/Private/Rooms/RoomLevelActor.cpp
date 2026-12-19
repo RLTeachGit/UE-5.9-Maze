@@ -23,6 +23,7 @@
 #include "Player/MazeCharacter.h"
 #include "Map/MazeMapWidget.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/MeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -860,6 +861,69 @@ void ARoomLevelActor::RemoveDoors()
 	SpawnedDoors.Reset();
 }
 
+bool ARoomLevelActor::FitDoorToOpening(AActor* Door, FVector OpeningSize)
+{
+	if (!Door || !Door->GetRootComponent() || OpeningSize.Y <= 0.0 || OpeningSize.Z <= 0.0)
+	{
+		return false;
+	}
+
+	// The look of a Maze Lock hangs on its Visuals point. Stretching that leaves the touch area alone.
+	USceneComponent* Target = Door->GetRootComponent();
+	for (UActorComponent* Component : Door->GetComponents())
+	{
+		USceneComponent* Scene = Cast<USceneComponent>(Component);
+		if (Scene && Scene != Target && Scene->GetFName() == TEXT("Visuals"))
+		{
+			Target = Scene;
+			break;
+		}
+	}
+
+	// Measure the meshes in the door's own space: X through the wall, Y across the doorway, Z up.
+	const FTransform DoorToWorld = Door->GetActorTransform();
+	TArray<USceneComponent*> Parts;
+	Target->GetChildrenComponents(true, Parts);
+	Parts.Add(Target);
+	FBox Bounds(ForceInit);
+	for (const USceneComponent* Part : Parts)
+	{
+		const UMeshComponent* Mesh = Cast<UMeshComponent>(Part);
+		if (Mesh && Mesh->GetOwner() == Door)
+		{
+			Bounds += Mesh->CalcBounds(Mesh->GetComponentTransform().GetRelativeTransform(DoorToWorld)).GetBox();
+		}
+	}
+	const FVector Size = Bounds.IsValid ? Bounds.GetSize() : FVector::ZeroVector;
+	if (Size.Y < UE_KINDA_SMALL_NUMBER || Size.Z < UE_KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+
+	// Width and height are made to match. Thickness only ever shrinks, so a thin door panel stays thin.
+	FVector Scale(1.0, OpeningSize.Y / Size.Y, OpeningSize.Z / Size.Z);
+	if (OpeningSize.X > 0.0 && Size.X > OpeningSize.X)
+	{
+		Scale.X = OpeningSize.X / Size.X;
+	}
+	// After scaling, the middle of the meshes goes to the middle of the opening, which stands on the floor.
+	const FVector Offset = FVector(0.0, 0.0, OpeningSize.Z * 0.5) - Bounds.GetCenter() * Scale;
+
+	if (Target == Door->GetRootComponent())
+	{
+		Door->SetActorLocation(DoorToWorld.TransformPosition(Offset));
+		Door->SetActorScale3D(Door->GetActorScale3D() * Scale);
+	}
+	else
+	{
+		// Visuals may have been turned in the Blueprint, so the stretch is worked out along its own axes.
+		const FVector LocalScale = Target->GetRelativeRotation().UnrotateVector(Scale).GetAbs();
+		Target->SetRelativeLocation(Target->GetRelativeLocation() * Scale + Offset);
+		Target->SetRelativeScale3D(Target->GetRelativeScale3D() * LocalScale);
+	}
+	return true;
+}
+
 void ARoomLevelActor::SpawnDoors()
 {
 	RemoveDoors();
@@ -879,6 +943,10 @@ void ARoomLevelActor::SpawnDoors()
 		SpawnedDoors.Add(Door);   // Kept even if empty, so the list lines up with Get Doorways.
 		if (Door)
 		{
+			if (bFitDoorsToDoorways)
+			{
+				FitDoorToOpening(Door, GetDoorwaySize(Index));
+			}
 			ReceiveDoorSpawned(Door, Index, Doorways[Index]);
 		}
 	}

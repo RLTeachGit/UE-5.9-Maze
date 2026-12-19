@@ -7,6 +7,7 @@
 #include "MazeLevelBaker.h"
 #include "Rooms/RoomTeleporter.h"
 #include "Rooms/RoomLayout.h"
+#include "Rooms/RoomLevelActor.h"
 #include "Rooms/RoomDoorwayMarker.h"
 #include "Maze/MazeLibrary.h"
 #include "Maze/MazeTypes.h"
@@ -270,6 +271,10 @@ bool MazeLevelBaker::BakeRoomsToNewLevel(const FRoomBakeParams& Params, const FS
 			SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			if (AActor* Door = World->SpawnActor<AActor>(DoorClass.Get(), Location, Rotation, SpawnParameters))
 			{
+				if (P.bFitDoors)
+				{
+					ARoomLevelActor::FitDoorToOpening(Door, FVector((Doorway.Depth - 1) * TileSize + Thickness, Doorway.Width * TileSize, OpeningHeight));
+				}
 				Door->SetActorLabel(FString::Printf(TEXT("Door_%d"), Index));
 				Door->SetFolderPath(TEXT("Rooms/Doors"));
 			}
