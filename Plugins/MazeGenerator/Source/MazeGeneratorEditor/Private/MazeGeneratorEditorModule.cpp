@@ -352,6 +352,7 @@ private:
 		Params.bRoof = Actor->bRoof;
 		Params.bLightsUnderRoof = Actor->bLightsUnderRoof;
 		Params.LightBrightness = Actor->LightBrightness;
+		Params.LightColor = Actor->LightColor;
 		Params.WallMesh = WallMesh.Get();
 		Params.FloorMesh = FloorMesh.Get();
 		Params.WallMaterial = WallMaterial.Get();

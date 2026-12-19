@@ -46,6 +46,7 @@ struct FRoomBakeParams
 	bool bRoof = false;
 	bool bLightsUnderRoof = true;
 	float LightBrightness = 40.f;
+	FLinearColor LightColor = FLinearColor::White;
 	UStaticMesh* WallMesh = nullptr;
 	UStaticMesh* FloorMesh = nullptr;
 	UMaterialInterface* WallMaterial = nullptr;

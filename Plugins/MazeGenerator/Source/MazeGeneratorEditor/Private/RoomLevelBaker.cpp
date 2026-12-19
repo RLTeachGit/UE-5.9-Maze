@@ -402,6 +402,7 @@ bool MazeLevelBaker::BakeRoomsToNewLevel(const FRoomBakeParams& Params, const FS
 					Component->SetMobility(EComponentMobility::Movable);
 					Component->SetIntensityUnits(ELightUnits::Candelas);
 					Component->SetIntensity(P.LightBrightness);
+					Component->SetLightColor(P.LightColor);
 					Component->SetAttenuationRadius(Reach);
 					Component->SetCastShadows(false);
 				}

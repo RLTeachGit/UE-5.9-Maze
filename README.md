@@ -296,6 +296,7 @@ The letters are in [the table in Part 1](#the-letters).
 | Teleport Floor Plans | empty | Where T1, T2, ... go, if you do not want to go by name. Needed for a packaged game. |
 | Door Class | none | An actor to put in every doorway. |
 | Roof | off | Adds a roof, with lights under it. |
+| Light Brightness / Light Color | 40 / white | The lights under the roof: how bright they are, and their colour. Pick a warm or cool colour to suit the sky. |
 | Wall Thickness | 25 | How thick the walls are built. 100 fills the whole cell. |
 | Wall Height / Door Height | 300 / 220 | In Unreal units (centimetres). |
 | Window Bottom / Window Top | 100 / 220 | The height of the opening in a window. |
@@ -315,6 +316,7 @@ The letters are in [the table in Part 1](#the-letters).
 ## More documentation
 
 - [Level Building Guide (PDF)](Documentation/Level%20Building%20Guide.pdf): this guide as a printable handout, with two extra diagrams.
+- [Player Tracker](Plugins/PlayerTracker/README.md): a second, self-contained plugin that records where the player goes and what they do, and plays it back.
 - [Plugin reference](Plugins/MazeGenerator/README.md): every setting and Blueprint node, plus the plugin's other features, such as generated mazes and locks and keys.
 
 ## Licence

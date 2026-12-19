@@ -67,6 +67,8 @@ ARoomLevelActor::ARoomLevelActor()
 
 	RoofInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RoofInstances"));
 	RoofInstances->SetupAttachment(SceneRoot);
+	// Anything with this tag is hidden while the Player Tracker plugin plays a run back from above.
+	RoofInstances->ComponentTags.Add(TEXT("hide_in_playback"));
 
 	// Fills the window openings. Never drawn, but it still blocks.
 	WindowBlockers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("WindowBlockers"));
@@ -621,6 +623,7 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
 			Light->SetMobility(EComponentMobility::Movable);
 			Light->IntensityUnits = ELightUnits::Candelas;
 			Light->Intensity = LightBrightness;
+			Light->LightColor = LightColor.ToFColor(true);
 			Light->AttenuationRadius = Reach;
 			Light->CastShadows = false;   // Cheap enough to have one in every room.
 			Light->SetupAttachment(SceneRoot);

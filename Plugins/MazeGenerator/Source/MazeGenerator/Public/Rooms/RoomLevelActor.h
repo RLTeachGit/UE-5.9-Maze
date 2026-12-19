@@ -252,6 +252,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look", meta = (ClampMin = "0.0", EditCondition = "bRoof && bLightsUnderRoof"))
 	float LightBrightness = 40.f;
 
+	/** Colour of each of those lights. White by default; pick a warm or cool colour to suit the sky. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Look", meta = (HideAlphaChannel, EditCondition = "bRoof && bLightsUnderRoof"))
+	FLinearColor LightColor = FLinearColor::White;
+
 	// -------------------------------------------------------------- Player
 
 	/**
