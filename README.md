@@ -24,6 +24,7 @@ The project is also a worked example of **object-oriented design**. Enemies, mis
 - [Part 2: Build your own level](#part-2-build-your-own-level)
 - [Controls and look settings](#controls-and-look-settings)
 - [Enemies, hits and pickups](#enemies-hits-and-pickups)
+- [Doors, locks and keys](#doors-locks-and-keys)
 - [Player Tracker: record and replay a run](#player-tracker-record-and-replay-a-run)
 - [Quick reference](#quick-reference)
 - [More documentation](#more-documentation)
@@ -360,6 +361,44 @@ An enemy has health of its own and is told about hits in the same way as the pla
 The game mode puts the widget on screen once when the level starts, and it stays whatever happens to the player's character.
 
 > A missile works the same way as an enemy: make a Blueprint child of **Maze Projectile**, set its **Damage** and **Description**, and set it as the enemy's **Projectile Class**. Call **Fire** on the enemy, with the player as the target, whenever it should shoot.
+
+## Doors, locks and keys
+
+A locked door is two Blueprints: a door built on **Maze Lock** and a key built on **Maze Key**. The lock keeps the rules, and a **Maze Door Mover** does the opening, so there are no nodes to wire.
+
+### Step 1: make the door
+
+1. Make a Blueprint Class with **Maze Lock** as its parent, and name it `BP_Door`.
+2. Select **Visuals** and add a **Static Mesh** under it. Set its mesh to the engine **Cube**. Do not size it: the level stretches it to fill each doorway.
+3. Select that mesh and add a **Maze Door Mover** under it. Left alone it swings the door a quarter turn round its left edge.
+4. In Class Defaults, set **Key Id** to a name, for example `Gold`.
+5. Select the Room Level and set **Door Class** to `BP_Door`. Every `D` in the plan now gets this door.
+
+### Step 2: make the key
+
+1. Make a Blueprint Class with **Maze Key** as its parent, and name it `BP_GoldKey`.
+2. Add a mesh under **Visuals**, and raise Visuals so the key sits above the floor.
+3. Set its **Key Id** to `Gold`, exactly as on the door.
+4. Add it to the Room Level's **Pickup Classes** and type its number in the plan: `P1` for the first entry.
+
+Walking into the key puts it on the player's key ring. Walking up to the door tries every key on the ring, and if one fits the door opens.
+
+### Other ways to open
+
+Change **Mode** on the Maze Door Mover. Closing is always the same movement backwards.
+
+| Mode | What it does | Settings to try |
+|---|---|---|
+| Rotate | Swings round a hinge. | **Hinge**: Left, Right, Top or Bottom. **Angle**: 90, or -90 to swing the other way. **Axis** Y with the hinge at the top lifts like a garage door. |
+| Slide | Slides out of the way. | **Direction**: Up, Down, Left or Right. **Distance** 0 slides by the door's own size. |
+| Scale | Shrinks away to nothing. | Tick **Shrink X**, **Y** or **Z**. **Shrink Towards** Bottom sinks it into the floor. |
+
+### Good to know
+
+- **One key opens one door.** The lock has **Consume Key** ticked, so the key is used up. Untick it on the door to let one key open every door.
+- **Knowing when it has finished.** Select the mover and press **+** beside **On Opened** or **On Closed** to get an event in the graph, for a sound or a score.
+- **No key in the player's hand.** Add **Event Unlock Failed** to the door and print a message such as "You need the gold key".
+- **Not only for locks.** Put a mover under any mesh and call **Open**, **Close** or **Toggle** on it yourself.
 
 ## Player Tracker: record and replay a run
 

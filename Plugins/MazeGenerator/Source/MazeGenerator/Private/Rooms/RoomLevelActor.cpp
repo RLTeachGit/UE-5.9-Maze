@@ -909,17 +909,33 @@ bool ARoomLevelActor::FitDoorToOpening(AActor* Door, FVector OpeningSize)
 	// After scaling, the middle of the meshes goes to the middle of the opening, which stands on the floor.
 	const FVector Offset = FVector(0.0, 0.0, OpeningSize.Z * 0.5) - Bounds.GetCenter() * Scale;
 
-	if (Target == Door->GetRootComponent())
+	if (Target->IsA<UMeshComponent>())
 	{
+		// The door is one mesh with nothing above it to hang on, so the whole actor is stretched.
 		Door->SetActorLocation(DoorToWorld.TransformPosition(Offset));
 		Door->SetActorScale3D(Door->GetActorScale3D() * Scale);
+		return true;
 	}
-	else
+
+	// Each piece hanging on the target is stretched by itself, and the target is left alone. A piece stretched
+	// this way can still be turned afterwards (a door swinging on a hinge) without being pulled out of shape.
+	for (USceneComponent* Piece : TArray<USceneComponent*>(Target->GetAttachChildren()))
 	{
-		// Visuals may have been turned in the Blueprint, so the stretch is worked out along its own axes.
-		const FVector LocalScale = Target->GetRelativeRotation().UnrotateVector(Scale).GetAbs();
-		Target->SetRelativeLocation(Target->GetRelativeLocation() * Scale + Offset);
-		Target->SetRelativeScale3D(Target->GetRelativeScale3D() * LocalScale);
+		if (!Piece || Piece->GetOwner() != Door)
+		{
+			continue;
+		}
+		TArray<USceneComponent*> Inside;
+		Piece->GetChildrenComponents(true, Inside);
+		Inside.Add(Piece);
+		if (!Inside.ContainsByPredicate([](const USceneComponent* Part) { return Part && Part->IsA<UMeshComponent>(); }))
+		{
+			continue;   // A touch area or a light: nothing to stretch.
+		}
+		const FTransform InDoor = Piece->GetComponentTransform().GetRelativeTransform(DoorToWorld);
+		// The piece may have been turned in the Blueprint, so the stretch is worked out along its own axes.
+		const FVector OwnScale = InDoor.GetRotation().UnrotateVector(Scale).GetAbs();
+		Piece->SetWorldTransform(FTransform(InDoor.GetRotation(), InDoor.GetLocation() * Scale + Offset, InDoor.GetScale3D() * OwnScale) * DoorToWorld);
 	}
 	return true;
 }

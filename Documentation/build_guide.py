@@ -248,6 +248,7 @@ def build():
                      ["Part 2", "Build it yourself", "Make the level by hand in Unreal, then drop markers on the floor for the start, goal, pickups, enemies and teleporters."],
                      ["Controls", "Look settings", "The controls, and how to change how fast the mouse and joystick look around."],
                      ["Combat", "Enemies and pickups", "Enemies, missiles and pickups that tell the player what they do."],
+                     ["Doors", "Locks and keys", "A locked door that swings, slides or shrinks open, and the key for it."],
                      ["Tracking", "Player Tracker", "Record where the player goes and what they do, then play it back."],
                      ["Part 3", "Quick reference", "Every letter and setting."],
                      ["Part 4", "Class design", "Every class, how they fit together and why they are built that way."]],
@@ -528,6 +529,21 @@ def build():
               p("The game mode puts the widget on screen once when the level starts, and it stays whatever happens to the player's character."),
               Spacer(1, 3 * mm),
               p("A missile works the same way as an enemy: make a Blueprint child of <b>Maze Projectile</b>, set its <b>Damage</b> and <b>Description</b>, and set it as the enemy's <b>Projectile Class</b>. Call <b>Fire</b> on the enemy, with the player as the target, whenever it should shoot.", TIP),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Doors, locks and keys
+    story += [p("Doors, locks and keys", H1),
+              p('A locked door is two Blueprints: a door built on <b>Maze Lock</b> and a key built on <b>Maze Key</b>. The lock keeps the rules, and a <b>Maze Door Mover</b> does the opening, so there are no nodes to wire.'),
+              p("Step 1: make the door", H2),
+              steps(['Make a Blueprint Class with <b>Maze Lock</b> as its parent, and name it <font face="Courier">BP_Door</font>.', 'Select <b>Visuals</b> and add a <b>Static Mesh</b> under it. Set its mesh to the engine <b>Cube</b>. Do not size it: the level stretches it to fill each doorway.', 'Select that mesh and add a <b>Maze Door Mover</b> under it. Left alone it swings the door a quarter turn round its left edge.', 'In Class Defaults, set <b>Key Id</b> to a name, for example <font face="Courier">Gold</font>.', 'Select the Room Level and set <b>Door Class</b> to <font face="Courier">BP_Door</font>. Every <font face="Courier">D</font> in the plan now gets this door.']),
+              p("Step 2: make the key", H2),
+              steps(['Make a Blueprint Class with <b>Maze Key</b> as its parent, and name it <font face="Courier">BP_GoldKey</font>.', 'Add a mesh under <b>Visuals</b>, and raise Visuals so the key sits above the floor.', 'Set its <b>Key Id</b> to <font face="Courier">Gold</font>, exactly as on the door.', "Add it to the Room Level's <b>Pickup Classes</b> and type its number in the plan: <font face='Courier'>P1</font> for the first entry."]),
+              p("Walking into the key puts it on the player's key ring. Walking up to the door tries every key on the ring, and if one fits the door opens."),
+              p("Other ways to open", H2),
+              p("Change <b>Mode</b> on the Maze Door Mover. Closing is always the same movement backwards."),
+              table([['Mode', 'What it does', 'Settings to try'], ['Rotate', 'Swings round a hinge.', '<b>Hinge</b>: Left, Right, Top or Bottom. <b>Angle</b>: 90, or -90 to swing the other way. <b>Axis</b> Y with the hinge at the top lifts like a garage door.'], ['Slide', 'Slides out of the way.', "<b>Direction</b>: Up, Down, Left or Right. <b>Distance</b> 0 slides by the door's own size."], ['Scale', 'Shrinks away to nothing.', 'Tick <b>Shrink X</b>, <b>Y</b> or <b>Z</b>. <b>Shrink Towards</b> Bottom sinks it into the floor.']], [width * 0.14, width * 0.28, width * 0.58]),
+              p("Good to know", H2),
+              bullets(['<b>One key opens one door.</b> The lock has <b>Consume Key</b> ticked, so the key is used up. Untick it on the door to let one key open every door.', '<b>Knowing when it has finished.</b> Select the mover and press <b>+</b> beside <b>On Opened</b> or <b>On Closed</b> to get an event in the graph, for a sound or a score.', '<b>No key in the player\'s hand.</b> Add <b>Event Unlock Failed</b> to the door and print a message such as "You need the gold key".', '<b>Not only for locks.</b> Put a mover under any mesh and call <b>Open</b>, <b>Close</b> or <b>Toggle</b> on it yourself.']),
               PageBreak()]
 
     # ----------------------------------------------------------------- Player Tracker

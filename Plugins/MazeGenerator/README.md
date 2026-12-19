@@ -182,11 +182,44 @@ Suggested content layout, already created in this project: `Content/LockAndKey/L
 ### Build a door and a key
 
 1. In `Content/LockAndKey/Locks`, create a Blueprint Class, pick **Maze Lock** as the parent, and name it `BP_Door`.
-2. Add a Static Mesh component for the door. Leave its collision blocking so it stops the player.
-3. In the Event Graph, right-click and add **Event Unlocked**. From it, rotate the door mesh (a Timeline driving Set Relative Rotation gives a smooth swing).
+2. Select **Visuals** and add a Static Mesh component under it for the door (the engine Cube will do). Leave its collision blocking so it stops the player.
+3. Select that mesh and add a **Maze Door Mover** under it. The door now swings open when the lock is unlocked, with no nodes at all. See [Opening and closing a door](#opening-and-closing-a-door) for sliding and shrinking doors.
 4. Optional: add **Event Unlock Failed** and show a "you need the key" message. `Reason` says whether it was the wrong key, already open, or not this lock's turn.
 5. In `Content/LockAndKey/Keys`, create a Blueprint Class with parent **Maze Key**, name it `BP_Key`, and add a mesh. Turn the mesh's collision off: the built-in Collider does the touching.
 6. Place both in the level and give them the same **Key ID** (for example `Red`). Play: walk into the key, then into the door.
+
+### Opening and closing a door
+
+**Maze Door Mover** is a component that opens and closes whatever it hangs under. Add it below your door mesh in the Components list. Closing is the same movement backwards.
+
+| Mode | What it does | Its settings |
+|---|---|---|
+| **Rotate** | Swings round a hinge. | **Axis** (Z is an ordinary door, Y with the hinge at the top lifts like a garage door), **Angle** (90; a minus number swings the other way), **Hinge** (Left, Right, Top, Bottom, Centre, or Where This Component Is). |
+| **Slide** | Slides out of the way. | **Direction** (Up, Down, Left, Right, Forward, Back), **Distance** (0 slides by the door's own size, just enough to clear the doorway). |
+| **Scale** | Shrinks away to nothing. | **Shrink X / Y / Z** (tick any of them), **Shrink Towards** (Centre, or an edge: Bottom sinks into the floor). |
+
+Left and right are as seen from inside the room, looking out through the doorway. For a hinge anywhere else, set Hinge to **Where This Component Is** and move the mover to the spot.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Duration | 1 | Seconds to open or close. 0 is instant. |
+| Smooth | on | Start and stop gently. |
+| Start Open | off | Be open when the game starts. |
+| Follow Lock | on | On a Maze Lock: open when it is unlocked, close when it is locked. |
+| No Collision When Open | off | Let things pass through the door once it is fully open. A door that has shrunk away never blocks, and is hidden. |
+
+| Node or event | What it does |
+|---|---|
+| Open / Close / Toggle | Start moving. Toggle turns round a door that is half way. |
+| Set Open Amount | Jump to a position, 0 closed to 1 open. No events fire. |
+| Is Open / Is Closed / Is Moving / Get Open Amount | Where it is now. |
+| **On Opened** / **On Closed** | Fire when the door has finished moving. Select the mover in your Blueprint and press **+** beside the event to get it in the graph. |
+
+Good to know:
+
+- **Not only for locks.** On any other actor, call **Open** and **Close** yourself, for example from a trigger box.
+- **One mover per mesh.** For a pair of doors, give each mesh its own mover: one hinged Left, the other Right.
+- **It works with doors the level has stretched.** The mover measures the door each time it sets off from closed, so the hinge is always at the real edge.
 
 ### Two kinds of key
 
@@ -258,9 +291,9 @@ Every place a corridor meets a room is a **doorway**: a gap in the wall, left em
 
 - **Easiest:** set **Door Class** to your door Blueprint (for example a `BP_Door` based on Maze Lock). One is spawned in the middle of each doorway at floor level, with its forward (X) direction pointing out of the room. Override **Door Spawned** in a Blueprint child of Room Level Actor to set each one up, for example to give each door a different Key ID.
 
-  With **Fit Doors To Doorways** on (the default), each door is stretched and moved so its meshes exactly fill the opening: as wide and as tall as the doorway, standing on the floor in the middle of the wall. A plain Cube under **Visuals** is enough; you do not work out any scale. A door thicker than the wall is thinned to fit, and a thinner one is left as it is. On a Maze Lock only **Visuals** is stretched, so the touch area keeps its size. An actor with no component called Visuals is stretched as a whole. The same happens to doors made by **Bake To Level**.
+  With **Fit Doors To Doorways** on (the default), each door is stretched and moved so its meshes exactly fill the opening: as wide and as tall as the doorway, standing on the floor in the middle of the wall. A plain Cube under **Visuals** is enough; you do not work out any scale. A door thicker than the wall is thinned to fit, and a thinner one is left as it is. On a Maze Lock only the meshes under **Visuals** are stretched, so the touch area keeps its size. On an actor with no component called Visuals, the meshes under its root are stretched. The same happens to doors made by **Bake To Level**.
 
-  Because Visuals ends up stretched by different amounts each way, turning a mesh that hangs under it will skew the mesh. To swing a door open, either turn **Visuals** itself, or switch Fit Doors To Doorways off and size the door yourself. You can also call **Fit Door To Opening** on any actor, with the size from **Get Doorway Size**.
+  Each mesh is stretched by itself and Visuals is left alone, so a stretched door can still swing, slide or shrink with a **Maze Door Mover**. You can also call **Fit Door To Opening** on any actor, with the size from **Get Doorway Size**.
 - **By hand:** `Get Doorways` lists them, and `Get Doorway Transform` and `Get Doorway Size` say where each one is and how big the opening is, so you can spawn whatever you like.
 
 A doorway is as deep as the Wall Thickness (25 units by default), so a door mesh should be about that deep, as wide as Door Width (100 units per tile), and as tall as Door Height. `Get Doorway Size` gives the exact opening.

@@ -255,7 +255,14 @@ classDiagram
         AddKey(), HasKey()
         On Keys Changed
     }
+    class MazeDoorMover {
+        <<component>>
+        Mode: Rotate, Slide or Scale
+        Open(), Close()
+        On Opened, On Closed
+    }
     class MazeCharacter
+    MazeDoorMover ..> MazeLock : listens to
     MazePickup <|-- MazeKey : is a
     MazeLock <|-- MazeLockSequence : is a
     MazeCharacter o-- MazeKeyRing : has a
@@ -271,6 +278,7 @@ classDiagram
 | **Maze Lock** | Something that stays locked until the right key is used. It keeps the rules only. |
 | **Maze Lock Sequence** | Several locks that must be opened in order. |
 | **Maze Key Ring** | The keys someone is carrying. |
+| **Maze Door Mover** | Opens and closes the mesh it hangs under, and says when it has finished. |
 
 ### Why it is built this way
 
@@ -283,6 +291,8 @@ classDiagram
 > **Rule of thumb.** If you can say "A is a kind of B", consider inheritance. If you can only say "A has a B" or "A uses a B", use a component or a reference.
 
 **The lock knows the rules, not the looks.** Maze Lock has no door mesh. It announces **On Unlocked**, and a Blueprint child decides what that looks like: a door swings, a bridge lowers, a light turns green. One class of rules serves any number of appearances.
+
+**The look is a part too.** Maze Door Mover is a component that swings, slides or shrinks a mesh. It listens for the lock's Unlocked and Locked announcements; the lock has never heard of it. So the rules (Maze Lock) and the movement (Maze Door Mover) are separate parts you combine: the same mover opens a door on a lock, a gate on a trigger box, or a lid on a chest. It announces **On Opened** and **On Closed** in turn, so whatever owns it can react without the mover knowing who that is.
 
 **The pickup decides what it does.** Maze Pickup has an overridable **Apply To**. Left alone, it tells the player "collect me". A potion overrides it to tell the player "heal by my Value" instead. The player is not changed to learn about potions. This idea is big enough to have its own section, next.
 
@@ -619,6 +629,7 @@ sequenceDiagram
 | Maze Lock | Thing in level | Actor | Locked until the right key is used |
 | Maze Lock Sequence | Thing in level | Maze Lock | Locks that open in order |
 | Maze Key Ring | Part | Component | The keys someone carries |
+| Maze Door Mover | Part | Scene component | Opens and closes a door mesh |
 | Maze Character | Player | Character | Walks, looks, has health, is told things |
 | Maze Enemy | Thing in level | Character | Attacks the player and can be hit |
 | Maze Projectile | Thing in level | Actor | A missile that tells the player on landing |

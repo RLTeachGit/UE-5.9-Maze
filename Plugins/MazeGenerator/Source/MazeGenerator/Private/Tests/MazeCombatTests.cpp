@@ -23,6 +23,7 @@
 #include "Components/WidgetComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Tests/MazeCombatTestTypes.h"
+#include "Rooms/RoomLevelActor.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -343,6 +344,164 @@ bool FMazeCombatEnemyTest::RunTest(const FString&)
 	TestTrue(TEXT("The player died"), Hero->IsDead() && Hero->TakeTold().EndsWith(TEXT("died")));
 	Rat->SetActorLocation(Hero->GetActorLocation() + FVector(90, 0, 0));
 	TestTrue(TEXT("A dead player is not attacked"), Rat->GetTouchedTarget() == nullptr && Hero->TakeTold().IsEmpty());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The door mover: swinging, sliding and shrinking a door, and saying when it has finished.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeDoorMoverTest, "Maze.Door.Mover", CombatTestFlags)
+bool FMazeDoorMoverTest::RunTest(const FString&)
+{
+	FCombatWorld T;
+	AMazeTestDoor* Door = T.Make<AMazeTestDoor>();
+	if (!TestNotNull(TEXT("door"), Door))
+	{
+		return false;
+	}
+	// A door 25 thick, 100 wide and 220 high, standing on the floor, as the level would leave it.
+	TestTrue(TEXT("door fitted"), ARoomLevelActor::FitDoorToOpening(Door, FVector(25.0, 100.0, 220.0)));
+	const FBox ClosedBox(FVector(-12.5, -50.0, 0.0), FVector(12.5, 50.0, 220.0));
+	const auto BoxIs = [Door](const FVector& Min, const FVector& Max)
+	{
+		const FBox Box = Door->GetPanelBox();
+		return Box.Min.Equals(Min, 0.6) && Box.Max.Equals(Max, 0.6);
+	};
+	TestTrue(TEXT("starts as fitted"), BoxIs(ClosedBox.Min, ClosedBox.Max));
+	TestTrue(TEXT("the panel itself was stretched, not what it hangs on"), Door->Panel->GetAttachParent()->GetRelativeScale3D().Equals(FVector::OneVector));
+
+	UMazeDoorMoverComponent* Mover = NewObject<UMazeDoorMoverComponent>(Door);
+	Mover->SetupAttachment(Door->Panel);
+	Mover->RegisterComponent();
+	Mover->OnOpened.AddDynamic(T.Listener, &UMazeCombatListener::DoorOpened);
+	Mover->OnClosed.AddDynamic(T.Listener, &UMazeCombatListener::DoorClosed);
+	Mover->bSmooth = false;
+	Mover->bFollowLock = false;
+	const auto Tick = [Mover](float Seconds) { Mover->TickComponent(Seconds, LEVELTICK_All, nullptr); };
+
+	TestEqual(TEXT("moves what it hangs under"), Mover->GetDoor(), static_cast<USceneComponent*>(Door->Panel));
+	Tick(0.1f);
+	TestTrue(TEXT("starts closed"), Mover->IsClosed() && !Mover->IsOpen() && !Mover->IsMoving());
+
+	// Rotate: a quarter turn round the left edge swings the door into the room.
+	Mover->Open();
+	TestTrue(TEXT("opening"), Mover->IsMoving());
+	Tick(0.5f);
+	TestTrue(TEXT("half way"), FMath::IsNearlyEqual(Mover->GetOpenAmount(), 0.5f) && !Mover->IsOpen() && !Mover->IsClosed());
+	TestEqual(TEXT("nothing said yet"), T.Listener->TakeHeard(), FString());
+	Tick(0.6f);
+	TestTrue(TEXT("open"), Mover->IsOpen() && !Mover->IsMoving());
+	TestEqual(TEXT("says it opened, once"), T.Listener->TakeHeard(), FString(TEXT("opened")));
+	TestTrue(TEXT("swung round its left edge"), BoxIs(FVector(-100.0, -62.5, 0.0), FVector(0.0, -37.5, 220.0)));
+	TestTrue(TEXT("still blocks when open"), Door->Panel->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+	Mover->Open();
+	Tick(1.f);
+	TestEqual(TEXT("opening an open door says nothing"), T.Listener->TakeHeard(), FString());
+	Mover->Close();
+	Tick(2.f);
+	TestTrue(TEXT("closed"), Mover->IsClosed() && !Mover->IsMoving());
+	TestEqual(TEXT("says it closed"), T.Listener->TakeHeard(), FString(TEXT("closed")));
+	TestTrue(TEXT("back where it was"), BoxIs(ClosedBox.Min, ClosedBox.Max));
+
+	// Changing its mind half way.
+	Mover->Toggle();
+	Tick(0.5f);
+	Mover->Toggle();
+	TestTrue(TEXT("turned back"), Mover->IsMoving());
+	Tick(1.f);
+	TestTrue(TEXT("closed again"), Mover->IsClosed());
+	TestEqual(TEXT("only the close is announced"), T.Listener->TakeHeard(), FString(TEXT("closed")));
+
+	// A hinge placed by hand: the mover sits on the door's right edge, and a minus angle swings the other way.
+	Mover->Hinge = EMazeDoorSide::ThisComponent;
+	Mover->SetRelativeLocation(FVector(0.0, 50.0, 0.0));
+	Mover->Angle = -90.f;
+	Mover->SetOpenAmount(1.f);
+	TestTrue(TEXT("swung round the mover"), BoxIs(FVector(-100.0, 37.5, 0.0), FVector(0.0, 62.5, 220.0)));
+	TestEqual(TEXT("jumping says nothing"), T.Listener->TakeHeard(), FString());
+	Mover->SetOpenAmount(0.f);
+
+	// A garage door: round the top edge, across the doorway.
+	Mover->Hinge = EMazeDoorSide::Top;
+	Mover->Axis = EMazeDoorAxis::Y;
+	Mover->Angle = 90.f;
+	Mover->bNoCollisionWhenOpen = true;
+	Mover->SetOpenAmount(1.f);
+	TestTrue(TEXT("lifted flat under the top of the doorway"), FMath::IsNearlyEqual(Door->GetPanelBox().GetSize().Z, 25.0, 0.6) && FMath::IsNearlyEqual(Door->GetPanelBox().GetSize().X, 220.0, 0.6));
+	TestTrue(TEXT("no collision when open, if asked"), Door->Panel->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Mover->SetOpenAmount(0.f);
+	TestTrue(TEXT("collision comes back"), Door->Panel->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+	Mover->bNoCollisionWhenOpen = false;
+
+	// Slide: by its own size when no distance is given, or by the distance.
+	Mover->Mode = EMazeDoorMode::Slide;
+	Mover->Direction = EMazeDoorDirection::Up;
+	Mover->SetOpenAmount(1.f);
+	TestTrue(TEXT("slid up by its own height"), BoxIs(FVector(-12.5, -50.0, 220.0), FVector(12.5, 50.0, 440.0)));
+	Mover->SetOpenAmount(0.f);
+	Mover->Direction = EMazeDoorDirection::Left;
+	Mover->Distance = 30.f;
+	Mover->SetOpenAmount(1.f);
+	TestTrue(TEXT("slid left by the distance"), BoxIs(FVector(-12.5, -80.0, 0.0), FVector(12.5, 20.0, 220.0)));
+	Mover->SetOpenAmount(0.f);
+	Mover->Direction = EMazeDoorDirection::Down;
+	Mover->Distance = 0.f;
+	Mover->Duration = 0.f;
+	Mover->Open();
+	TestTrue(TEXT("no duration is instant"), Mover->IsOpen() && !Mover->IsMoving() && BoxIs(FVector(-12.5, -50.0, -220.0), FVector(12.5, 50.0, 0.0)));
+	Mover->Close();
+	TestEqual(TEXT("instant moves still announce"), T.Listener->TakeHeard(), FString(TEXT("opened closed")));
+	Mover->Duration = 1.f;
+
+	// Scale: shrinks towards the floor, and is gone when open.
+	Mover->Mode = EMazeDoorMode::Scale;
+	Mover->ShrinkTowards = EMazeDoorSide::Bottom;
+	Mover->SetOpenAmount(0.5f);
+	TestTrue(TEXT("half height, still on the floor"), BoxIs(FVector(-12.5, -50.0, 0.0), FVector(12.5, 50.0, 110.1)));
+	Mover->SetOpenAmount(1.f);
+	TestTrue(TEXT("shrunk away"), Door->GetPanelBox().GetSize().Z < 1.0);
+	TestTrue(TEXT("a door that is gone is hidden and does not block"), !Door->Panel->IsVisible() && Door->Panel->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Mover->SetOpenAmount(0.f);
+	TestTrue(TEXT("comes back whole"), BoxIs(ClosedBox.Min, ClosedBox.Max) && Door->Panel->IsVisible() && Door->Panel->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+	Mover->bShrinkZ = false;
+	Mover->bShrinkY = true;
+	Mover->ShrinkTowards = EMazeDoorSide::Centre;
+	Mover->SetOpenAmount(0.5f);
+	TestTrue(TEXT("half width, round the middle"), BoxIs(FVector(-12.5, -25.0, 0.0), FVector(12.5, 25.0, 220.0)));
+	Mover->SetOpenAmount(0.f);
+
+	// On a Maze Lock it follows the lock with nothing wired up.
+	Mover->bFollowLock = true;
+	Mover->Duration = 0.f;
+	Door->ForceUnlock();
+	TestTrue(TEXT("opens when unlocked"), Mover->IsOpen());
+	Door->Relock();
+	TestTrue(TEXT("closes when locked"), Mover->IsClosed());
+	TestEqual(TEXT("and says so"), T.Listener->TakeHeard(), FString(TEXT("opened closed")));
+	Mover->bFollowLock = false;
+	Door->ForceUnlock();
+	TestTrue(TEXT("ignores the lock when told to"), Mover->IsClosed());
+
+	// Start Open, and a smooth move.
+	AMazeTestDoor* Second = T.Make<AMazeTestDoor>(FVector(1000.0, 0.0, 0.0));
+	ARoomLevelActor::FitDoorToOpening(Second, FVector(25.0, 100.0, 220.0));
+	UMazeDoorMoverComponent* Slider = NewObject<UMazeDoorMoverComponent>(Second);
+	Slider->SetupAttachment(Second->Panel);
+	Slider->Mode = EMazeDoorMode::Slide;
+	Slider->bFollowLock = false;
+	Slider->bStartOpen = true;
+	Slider->RegisterComponent();
+	Slider->TickComponent(0.1f, LEVELTICK_All, nullptr);
+	TestTrue(TEXT("starts open"), Slider->IsOpen() && FMath::IsNearlyEqual(Second->GetPanelBox().Min.Z, 220.0, 0.6));
+	Slider->Close();
+	Slider->TickComponent(0.25f, LEVELTICK_All, nullptr);
+	TestTrue(TEXT("a smooth move starts slowly"), Second->GetPanelBox().Min.Z > 220.0 * 0.8 && Second->GetPanelBox().Min.Z < 220.0);
+
+	// With nothing above it, it does nothing and does not fall over.
+	UMazeDoorMoverComponent* Loose = NewObject<UMazeDoorMoverComponent>(Second);
+	Loose->Duration = 0.f;
+	Loose->Open();
+	TestTrue(TEXT("a mover with no door is harmless"), Loose->GetDoor() == nullptr && Loose->IsOpen());
 	return true;
 }
 

@@ -403,8 +403,9 @@ public:
 	 * (X the thickness of the wall, Y the width, Z the height). A door thicker than the wall is thinned to fit;
 	 * a thinner one is left as thin as it is.
 	 *
-	 * If the door has a component called Visuals (every Maze Lock does), that is what is stretched, so the meshes
-	 * under it change and the touch area does not. Otherwise the whole actor is stretched.
+	 * If the door has a component called Visuals (every Maze Lock does), the meshes hanging on it are stretched and
+	 * nothing else, so the touch area keeps its size. Without one, the meshes hanging on the root are stretched.
+	 * Each mesh is stretched by itself, so it can still swing on a hinge afterwards without being pulled out of shape.
 	 * Returns false if the door has no mesh to measure.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Rooms|Doors")

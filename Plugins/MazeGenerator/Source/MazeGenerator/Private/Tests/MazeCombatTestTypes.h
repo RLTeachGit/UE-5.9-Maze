@@ -11,6 +11,7 @@
 #include "LockAndKey/MazePickup.h"
 #include "Enemies/MazeEnemy.h"
 #include "LockAndKey/MazeLock.h"
+#include "LockAndKey/MazeDoorMoverComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/StaticMesh.h"
@@ -113,6 +114,8 @@ public:
 	UFUNCTION() void Attacked(AMazeEnemy* Enemy, AMazeCharacter* Target, float HealthLost) { Heard.Add(FString::Printf(TEXT("attacked:%.0f"), HealthLost)); }
 	UFUNCTION() void EnemyHealth(AMazeEnemy* Enemy, float NewHealth, float Change) { Heard.Add(FString::Printf(TEXT("enemyhealth:%.0f:%.0f"), NewHealth, Change)); }
 	UFUNCTION() void EnemyDied(AMazeEnemy* Enemy, AActor* KilledBy) { Heard.Add(TEXT("enemydied")); }
+	UFUNCTION() void DoorOpened(UMazeDoorMoverComponent* Mover) { Heard.Add(TEXT("opened")); }
+	UFUNCTION() void DoorClosed(UMazeDoorMoverComponent* Mover) { Heard.Add(TEXT("closed")); }
 	UFUNCTION() void Landed(AMazeProjectile* Projectile, AMazeCharacter* Target) { Heard.Add(TEXT("landed")); }
 
 	FString TakeHeard()
