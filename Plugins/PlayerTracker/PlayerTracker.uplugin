@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "Player Tracker",
+	"Description": "Records where the player goes and what they do, stamped with time and place, and plays it back with a ghost, a trail and a window describing each event. Made for Blueprints.",
+	"Category": "Gameplay",
+	"CreatedBy": "Richard Leinfellner",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "PlayerTracker",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}
