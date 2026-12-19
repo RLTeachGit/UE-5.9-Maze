@@ -3,6 +3,8 @@
 Run:  python3 Documentation/build_guide.py
 Needs: pip install reportlab pillow
 
+Part 4 is made from "Class Design.md" by design_pages.py, which also draws its diagrams.
+
 Pictures come from Documentation/images. Any that are missing are left out, so the guide
 still builds; add the picture and run this again to include it.
 """
@@ -15,6 +17,7 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from design_pages import design_story
 from reportlab.platypus import (Flowable, Image, KeepTogether, ListFlowable, ListItem, PageBreak,
                                 Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
 
@@ -246,7 +249,8 @@ def build():
                      ["Controls", "Look settings", "The controls, and how to change how fast the mouse and joystick look around."],
                      ["Combat", "Enemies and pickups", "Enemies, missiles and pickups that tell the player what they do."],
                      ["Tracking", "Player Tracker", "Record where the player goes and what they do, then play it back."],
-                     ["Part 3", "Quick reference", "Every letter and setting."]],
+                     ["Part 3", "Quick reference", "Every letter and setting."],
+                     ["Part 4", "Class design", "Every class, how they fit together and why they are built that way."]],
                     [20 * mm, 38 * mm, width - 58 * mm], header=False),
               PageBreak()]
 
@@ -644,6 +648,10 @@ def build():
                     [58 * mm, 28 * mm, width - 86 * mm])]),
               Spacer(1, 3 * mm),
               p("More detail on every setting and Blueprint node is in <b>Plugins/MazeGenerator/README.md</b>.", SMALL)]
+
+    # ----------------------------------------------------------------- Class design
+    story += [PageBreak(), p("Part 4: Class design", H1)]
+    story += design_story(width, {"BODY": BODY, "SMALL": SMALL, "H2": H2, "H3": H3, "TIP": TIP, "table": table})
 
     def footer(canvas, document):
         canvas.setFont("Helvetica", 8)
