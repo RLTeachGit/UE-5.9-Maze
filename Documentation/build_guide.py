@@ -44,7 +44,7 @@ H1 = ParagraphStyle("H1", parent=styles["Heading1"], fontSize=20, leading=24, sp
 H3 = ParagraphStyle("H3", parent=styles["Heading3"], fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=3,
                     textColor=colors.HexColor("#1f3a5f"), keepWithNext=True)
 H2 = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=14, leading=18, spaceBefore=12, spaceAfter=6,
-                    textColor=colors.HexColor("#1f3a5f"))
+                    textColor=colors.HexColor("#1f3a5f"), keepWithNext=True)
 TITLE = ParagraphStyle("Title", parent=styles["Title"], fontSize=30, leading=36, textColor=colors.HexColor("#1f3a5f"))
 CELL = ParagraphStyle("Cell", parent=BODY, fontSize=9.5, leading=12.5, spaceAfter=0)
 CELL_BOLD = ParagraphStyle("CellBold", parent=CELL, fontName="Helvetica-Bold")
@@ -514,6 +514,23 @@ def build():
               p("The camera's distances, the isometric angle and the body's colour (<b>Body Color</b>) are on the character under "
                 "<b>Maze Character &gt; View</b>. To give the player a mesh of your own, make a Blueprint child of Maze Character, add the mesh, "
                 "and untick <b>Show Default Body</b>."),
+              p("Your own player: BP_MazePlayer", H2),
+              p("The player is a <b>Maze Character</b>, made in C++, so there is no asset to open. To change its settings and keep them, "
+                "make a Blueprint child of it and tell the game mode to use that instead. This project already has one, "
+                "<b>Content/Player/BP_MazePlayer</b>; these are the steps to make your own."),
+              steps([
+                  "In the Content Browser, open the folder to keep it in (for example <b>Player</b>), right-click and choose <b>Blueprint Class</b>.",
+                  "Under <b>All Classes</b>, search for <b>MazeCharacter</b>, select it and click <b>Select</b>. Name the Blueprint <b>BP_MazePlayer</b>.",
+                  "Open it and click <b>Class Defaults</b>. Under <b>Maze Character &gt; View</b>, change what you like, for example "
+                  "<b>See Through Size</b> to 100 or <b>Body Color</b>. Click <b>Compile</b> and <b>Save</b>.",
+                  "Open your game mode (in this project <b>Content/GameMode/MazeUIGameMode</b>) and click <b>Class Defaults</b>. "
+                  "Set <b>Default Pawn Class</b> to <b>BP_MazePlayer</b>, then <b>Compile</b> and <b>Save</b>.",
+                  "Press <b>Play</b>. Every level that uses this game mode now gives the player BP_MazePlayer.",
+              ]),
+              p("To try values before you keep them, press <b>F8</b> while playing, select the player in the Outliner and change them in Details. "
+                "They go back when you stop.", TIP),
+              p("A Room Level, Maze or Level Setup also has a <b>Player Character Class</b>, but it is only used when the game mode does not give the "
+                "player a character that can walk. With a Maze game mode, set <b>Default Pawn Class</b> instead."),
               p("Changing how the view moves", H2),
               p("If looking around feels too fast, too slow or too twitchy, change it once for the whole project. "
                 "You do not need a Blueprint, and every level uses the same settings."),
@@ -581,7 +598,7 @@ def build():
                      ['Print Messages', 'on', 'Prints a line on screen for each event you have not overridden.']],
                     [48 * mm, 20 * mm, width - 68 * mm]),
               p("Step 1: make an enemy", H2), steps(['Make a Blueprint with <b>Maze Enemy</b> as its parent, for example BP_Rat.', 'Set <b>Attack Power</b> (0 to 1000) and <b>Attack Description</b>, for example 150 and Bite.', 'Give it a mesh, and add it to <b>Enemy Classes</b> on the Room Level or Level Setup.', 'Press Play and walk into it. A message says what hit you and how much health you lost. It attacks again every <b>Attack Cooldown</b> seconds while you stay in contact.']),
-              p("Step 2: let the player defend", H2), steps(['Make a Blueprint with <b>Maze Character</b> as its parent and set it as <b>Player Character Class</b> on the Room Level or Level Setup.', "In the Blueprint's Functions list choose <b>Override</b> and pick <b>Defend</b>.", 'Return how many points to block. For example return 500 if the player holds a shield, otherwise 0.', "To react to pickups, override <b>Collect</b> and add the pickup's <b>Value</b> to a score."]),
+              p("Step 2: let the player defend", H2), steps(['Make a Blueprint with <b>Maze Character</b> as its parent and set it as the game mode\'s <b>Default Pawn Class</b> (see <b>Your own player: BP_MazePlayer</b>), or use BP_MazePlayer.', "In the Blueprint's Functions list choose <b>Override</b> and pick <b>Defend</b>.", 'Return how many points to block. For example return 500 if the player holds a shield, otherwise 0.', "To react to pickups, override <b>Collect</b> and add the pickup's <b>Value</b> to a score."]),
               p("Step 3: make a pickup that does something of its own", H2), steps(['Make a Blueprint with <b>Maze Pickup</b> as its parent, for example BP_Potion, and set its <b>Value</b> to 25.', 'Override <b>Apply To</b>. Cast <b>By Whom</b> to Maze Character and call <b>Heal</b> with the Value.', 'The potion now decides what it does. The player needed no change.']),
               p("Hitting an enemy", H2),
               p("An enemy has health of its own and is told about hits in the same way as the player. From whatever does the hitting "
@@ -814,7 +831,7 @@ def build():
                      ["Teleport Level Prefix", "empty", "The start of the name of the map a T marker opens. Empty uses this map's name without its number."],
                      ["Move Player To Start", "on", "Puts the player on the S marker when the game starts."],
                      ["Use Maze Character", "on", "Gives the player a walking character if they are not one already."],
-                     ["Player Character Class", "Maze Character", "Your own character Blueprint, if you have one."]],
+                     ["Player Character Class", "Maze Character", "Your own character Blueprint, used only when the game mode does not give the player a walking character. Otherwise set the game mode's Default Pawn Class."]],
                     [58 * mm, 28 * mm, width - 86 * mm])]),
               Spacer(1, 3 * mm),
               p("More detail on every setting and Blueprint node is in <b>Plugins/MazeGenerator/README.md</b>.", SMALL)]

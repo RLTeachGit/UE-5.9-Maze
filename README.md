@@ -332,6 +332,20 @@ Walls between the camera and the player open up in a soft circle, so the player 
 
 The camera's distances, the isometric angle and the body's colour (**Body Color**) are on the character under **Maze Character > View**. To give the player a mesh of your own, make a Blueprint child of Maze Character, add the mesh, and untick **Show Default Body**.
 
+### Your own player: BP_MazePlayer
+
+The player is a **Maze Character**, made in C++, so there is no asset to open. To change its settings and keep them, make a Blueprint child of it and tell the game mode to use that instead. This project already has one, **Content/Player/BP_MazePlayer**; these are the steps to make your own.
+
+1. In the Content Browser, open the folder to keep it in (for example **Player**), right-click and choose **Blueprint Class**.
+2. Under **All Classes**, search for **MazeCharacter**, select it and click **Select**. Name the Blueprint **BP_MazePlayer**.
+3. Open it and click **Class Defaults**. Under **Maze Character > View**, change what you like, for example **See Through Size** to 100 or **Body Color**. Click **Compile** and **Save**.
+4. Open your game mode (in this project **Content/GameMode/MazeUIGameMode**) and click **Class Defaults**. Set **Default Pawn Class** to **BP_MazePlayer**, then **Compile** and **Save**.
+5. Press **Play**. Every level that uses this game mode now gives the player BP_MazePlayer.
+
+> To try values before you keep them, press **F8** while playing, select the player in the Outliner and change them in Details. They go back when you stop.
+
+A Room Level, Maze or Level Setup also has a **Player Character Class**, but it is only used when the game mode does not give the player a character that can walk. With a Maze game mode, set **Default Pawn Class** instead.
+
 ### Changing how the view moves
 
 If looking around feels too fast, too slow or too twitchy, change it once for the whole project. You do not need a Blueprint, and every level uses the same settings.
@@ -412,7 +426,7 @@ There are four base classes. Make a Blueprint child of each and change its numbe
 
 ### Step 2: let the player defend
 
-1. Make a Blueprint with **Maze Character** as its parent and set it as **Player Character Class** on the Room Level or Level Setup.
+1. Make a Blueprint with **Maze Character** as its parent and set it as the game mode's **Default Pawn Class** (see **Your own player: BP_MazePlayer**), or use BP_MazePlayer.
 2. In the Blueprint's Functions list choose **Override** and pick **Defend**.
 3. Return how many points to block. For example return 500 if the player holds a shield, otherwise 0.
 4. To react to pickups, override **Collect** and add the pickup's **Value** to a score.
@@ -706,7 +720,7 @@ The letters are in [the table in Part 1](#the-letters).
 | Teleport Level Prefix | empty | The start of the name of the map a T marker opens. Empty uses this map's name without its number. |
 | Move Player To Start | on | Puts the player on the S marker when the game starts. |
 | Use Maze Character | on | Gives the player a walking character if they are not one already. |
-| Player Character Class | Maze Character | Your own character Blueprint, if you have one. |
+| Player Character Class | Maze Character | Your own character Blueprint, used only when the game mode does not give the player a walking character. Otherwise set the game mode's Default Pawn Class. |
 
 ## More documentation
 

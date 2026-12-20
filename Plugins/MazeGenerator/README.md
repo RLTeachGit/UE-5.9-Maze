@@ -46,7 +46,7 @@ Select the Maze actor and look at the Details panel. The Maze sections are direc
 | Maze \| Size | Cell Size, Wall Height, Wall Thickness | Dimensions in Unreal units |
 | Maze \| Look | Wall Mesh, Floor Mesh and materials | Meshes are stretched to fit |
 | Maze \| Player | Use Maze Character | Swap a flying player for a walking character at the start cell |
-| Maze \| Player | Player Character Class | Use your own character Blueprint instead |
+| Maze \| Player | Player Character Class | Use your own character Blueprint instead, when the game mode does not already give the player a walking character (with a Maze game mode, set its Default Pawn Class) |
 | Maze \| Map | Show Map | Put the overhead map on screen when the game starts |
 | Maze \| Map | Map Cells Visible | 0 shows the whole maze; a number zooms in around the player |
 | Maze \| Markers | Show Start And End Markers | A coloured pad and tall beacon in the start cell (green) and end cell (red) |
