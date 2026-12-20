@@ -96,3 +96,12 @@ Answered 2026-12-20:
 - **The roof showed during playback** after a view had hidden it: playback only hid parts it thought were visible, and its test counted the view's Hidden In Game too. Playback now looks only at its own switch, Visible.
 - **Shoving** works the same in third person: out of the corner by 589 units after an "Oof!".
 - **The overhead map** reads the player's position and the way its body faces, so it needs nothing new.
+
+## After stage 4: the hole in the wrong place
+
+A hole could appear away from the player. Two causes, both fixed:
+
+- The material measured from the camera position the character wrote, which is not the camera drawing the picture when the view is ejected (F8) or a frame behind. MF_MazeSeeThrough now measures the player from the drawing camera (Camera Position WS), so the hole always lines up with the screen. CameraPosition is still written, for anyone who uses it.
+- A Maze Character the player is not looking through, such as a spare one in the level, also wrote where it was. Now only the character the first player looks through moves the hole, and only the one that turned it on turns it off. Maze.Views.SeeThrough checks this.
+
+Then, in tight corridors, walls beside and just beyond the player were cut too: the hole was a tube 150 wide that ran to within a few units of the player's middle. It is now a cone from the camera, See Through Size wide at the player (the same size on screen at every distance, so a wall near the camera gets a small hole), and it stops 60 units in front of the player's middle.

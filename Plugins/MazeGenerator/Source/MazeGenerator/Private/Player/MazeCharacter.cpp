@@ -341,7 +341,10 @@ void AMazeCharacter::Tick(float DeltaSeconds)
 
 bool AMazeCharacter::IsSeenThroughMe() const
 {
-	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	// The holes and hiding belong to the first player's camera. Another Maze Character in the level, with no one
+	// controlling it, must not move them. With no player at all (as in a test) the character answers for itself.
+	const UWorld* World = GetWorld();
+	const APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
 	return !PlayerController || PlayerController->GetViewTarget() == this;
 }
 
@@ -352,6 +355,12 @@ void AMazeCharacter::UpdateSeeThrough(bool bOn)
 	{
 		return;
 	}
+	// Only the character that turned the hole on may move it or turn it off, so a spare one cannot undo the player's.
+	if (!bOn && !bOwnsSeeThrough)
+	{
+		return;
+	}
+	bOwnsSeeThrough = bOn;
 	// The camera as it really is this frame, after any smoothing, or the camera component if there is no player controller.
 	FVector CameraAt = Camera ? Camera->GetComponentLocation() : GetActorLocation();
 	if (const APlayerController* PlayerController = Cast<APlayerController>(GetController()))

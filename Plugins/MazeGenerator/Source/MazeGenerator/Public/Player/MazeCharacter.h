@@ -144,9 +144,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
 	bool bSeeThroughWalls = true;
 
-	/** How big the hole is: its radius round the line from the camera to the player. */
+	/** How big the hole is: its radius where the player stands. It narrows towards the camera, so it looks the same size on screen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "20.0", UIMax = "600.0"))
-	float SeeThroughSize = 150.f;
+	float SeeThroughSize = 100.f;
 
 	/** Show the plain body in the views from outside. Turn off once you have given the player a mesh of its own. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
@@ -403,11 +403,15 @@ private:
 	/**
 	 * True while the game is seen through this character's own camera. Something else may take the view for a
 	 * while, such as the Player Tracker's playback; then the holes and hiding are paused, as they belong to this camera.
+	 * A Maze Character the player is not looking through, such as a spare one placed in the level, answers false.
 	 */
 	bool IsSeenThroughMe() const;
 
 	/** Tells the wall material where the camera and the player are, or that the hole is off. */
 	void UpdateSeeThrough(bool bOn);
+
+	/** True while this character has the hole on, so only it turns the hole off again. */
+	bool bOwnsSeeThrough = false;
 
 	/** The values the wall material reads: MPC_MazeView in the plugin's Materials folder. */
 	UPROPERTY()

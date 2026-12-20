@@ -790,7 +790,7 @@ classDiagram
 
 **One question answers every view.** Each key asks the character one thing: *which way is forward?* (Get Walk Forward). In first person that is where you look; in third person, away from the camera; from above, up the screen. The keys, the gamepad stick and your own Blueprints all ask the same question, so none of them needs to know which view is in use.
 
-**Tell the walls, don't change them.** The character does not find the walls in the way and hide them. It tells every material where the camera and the player are, by writing into MPC_MazeView, and each wall's material decides for itself whether this pixel is in the way. That is *tell, don't ask* again, and the reason it works on walls the character has never heard of: any material with MF_MazeSeeThrough joins in, including one a student makes.
+**Tell the walls, don't change them.** The character does not find the walls in the way and hide them. It tells every material where the player is, by writing into MPC_MazeView, and each wall's material, which already knows the camera drawing it, decides for itself whether this pixel is in the way. That is *tell, don't ask* again, and the reason it works on walls the character has never heard of: any material with MF_MazeSeeThrough joins in, including one a student makes.
 
 **A function anyone can reuse.** The hole is a material function, not part of one wall material, so a student's brick or stone material can have it too by adding one node. A part that does one job and can be dropped into anything is the same idea as the hunters' components, in the material editor instead of the Blueprint editor.
 

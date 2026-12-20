@@ -15,6 +15,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Player/MazeCharacter.h"
 #include "Engine/StaticMeshActor.h"
 #include "Materials/Material.h"
@@ -262,6 +263,18 @@ bool FMazeViewSeeThroughTest::RunTest(const FString&)
 	Player->bSeeThroughWalls = true;
 	Player->RefreshView();
 	TestEqual(TEXT("on again"), Read(TEXT("SeeThrough")).G, 1.f);
+
+	// A spare Maze Character in the level, that no one controls, must not move the player's hole.
+	APlayerController* Controller = World->SpawnActor<APlayerController>(APlayerController::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, Parameters);
+	Controller->Possess(Player);
+	AMazeCharacter* Spare = World->SpawnActor<AMazeCharacter>(AMazeCharacter::StaticClass(), FVector(900, 900, 100), FRotator::ZeroRotator, Parameters);
+	Spare->SetView(EMazeView::ThirdPerson);
+	Player->Tick(0.016f);
+	Spare->Tick(0.016f);
+	TestTrue(TEXT("a spare character does not move the hole"), FVector(Read(TEXT("PlayerPosition"))).Equals(FVector(200, 300, 100), 0.5));
+	TestEqual(TEXT("a spare character does not turn the hole off"), Read(TEXT("SeeThrough")).G, 1.f);
+	Spare->Destroy();
+	TestEqual(TEXT("nor when it goes"), Read(TEXT("SeeThrough")).G, 1.f);
 
 	Player->SetView(EMazeView::FirstPerson);
 	TestEqual(TEXT("back in first person: the hole is off"), Read(TEXT("SeeThrough")).G, 0.f);
