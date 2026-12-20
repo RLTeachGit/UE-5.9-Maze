@@ -765,6 +765,18 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 	Ceiling->ComponentTags.Add(TEXT("hide_in_playback"));
 	Ceiling->SetupAttachment(House->GetRootComponent());
 	Ceiling->RegisterComponent();
+	// Parts of an upper floor: hidden only while they are higher than the ghost, which walks at height 0 here.
+	const auto AddStorey = [House](double Height)
+	{
+		USceneComponent* Storey = NewObject<USceneComponent>(House);
+		Storey->ComponentTags.Add(TEXT("hide_above_in_playback"));
+		Storey->SetupAttachment(House->GetRootComponent());
+		Storey->SetRelativeLocation(FVector(0.0, 0.0, Height));
+		Storey->RegisterComponent();
+		return Storey;
+	};
+	USceneComponent* Upstairs = AddStorey(300.0);
+	USceneComponent* Basement = AddStorey(-300.0);
 	AActor* Wall = SpawnWithRoot(World);
 	AActor* Custom = SpawnWithRoot(World);
 	Custom->Tags.Add(TEXT("my_own_tag"));
@@ -802,6 +814,8 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 
 		TestTrue(TEXT("A tagged actor is hidden"), Roof->IsHidden());
 		TestFalse(TEXT("A tagged part is hidden"), Ceiling->IsVisible());
+		TestFalse(TEXT("A floor above the ghost is hidden"), Upstairs->IsVisible());
+		TestTrue(TEXT("A floor below the ghost is not"), Basement->IsVisible());
 		TestFalse(TEXT("The actor it belongs to is not"), House->IsHidden());
 		TestFalse(TEXT("An untagged actor is left alone"), Wall->IsHidden());
 		TestFalse(TEXT("Another tag is left alone"), Custom->IsHidden());
@@ -873,6 +887,7 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 		Playback->StopPlayback();
 		TestFalse(TEXT("The tagged actor is shown again"), Roof->IsHidden());
 		TestTrue(TEXT("The tagged part is shown again"), Ceiling->IsVisible());
+		TestTrue(TEXT("The floor above is shown again"), Upstairs->IsVisible() && Basement->IsVisible());
 		TestTrue(TEXT("What was hidden before stays hidden"), AlreadyHidden->IsHidden());
 		TestFalse(TEXT("The player can walk again"), PlayerController->IsMoveInputIgnored());
 		TestFalse(TEXT("and look again"), PlayerController->IsLookInputIgnored());
@@ -890,6 +905,7 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 		Beside->Play();
 		TestFalse(TEXT("Player View hides nothing"), Roof->IsHidden());
 		TestTrue(TEXT("Player View hides no parts"), Ceiling->IsVisible());
+		TestTrue(TEXT("nor any floors"), Upstairs->IsVisible());
 		TestFalse(TEXT("Player View leaves the player in control"), PlayerController->IsMoveInputIgnored());
 		Beside->AdvancePlayback(1.5f);
 		const UInstancedStaticMeshComponent* Trail = Beside->FindComponentByClass<UInstancedStaticMeshComponent>();

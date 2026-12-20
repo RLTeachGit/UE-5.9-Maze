@@ -358,6 +358,71 @@ public:
 	static FOnRoomLevelBakeRequested OnBakeRequested;
 #endif
 
+	// -------------------------------------------------------------- Floors
+	/** Put a low rail round the opening at the top of each flight of stairs, so nobody walks off the edge. Holes drawn with O get none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floors")
+	bool bStairRails = true;
+
+	/** How tall the rails are. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floors", meta = (ClampMin = "10.0", EditCondition = "bStairRails"))
+	float StairRailHeight = 100.f;
+
+	/** About how tall each step is drawn. The stairs are smooth to walk on whatever this is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floors", meta = (ClampMin = "5.0", ClampMax = "100.0"))
+	float StepHeight = 20.f;
+
+	/** The steepest stairs a standard character can walk up, in degrees. Steeper ones are reported in Floor Plan Problem. */
+	static constexpr float SteepestStairs = 44.f;
+
+	/**
+	 * How many floors the level has. A floor plan with a row that says FLOOR has more than one: what is drawn
+	 * under that row is built on top of what is drawn above it. Doorways, windows, pickups and enemies are
+	 * numbered through every floor, the ground floor's first.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	int32 GetNumFloors() const;
+
+	/** How far a floor is above the ground floor: 0 for the ground floor (floor 0), one wall and one slab higher for each floor after it. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	float GetFloorHeight(int32 Floor) const;
+
+	/** World location of the centre of a tile on a given floor, at that floor's level. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	FVector GetFloorTileWorldLocation(int32 Floor, FIntPoint Tile) const;
+
+	/** The floor a world location is on, going by its height. 0 is the ground floor. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	int32 GetFloorAtWorldLocation(FVector WorldLocation) const;
+
+	/** The floor a doorway is on. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	int32 GetDoorwayFloor(int32 DoorwayIndex) const;
+
+	/** The floor a pickup, enemy or teleporter is marked on. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	int32 GetSpawnPointFloor(int32 SpawnPointIndex) const;
+
+	/**
+	 * The pieces of one flight of stairs, placed as if the floor it starts on were at height 0.
+	 * Steps are the blocks you see. Blockers are what you walk on and cannot walk through: a slope, and solid blocks under it.
+	 * @param Rise  How far up the next floor is.
+	 */
+	static void MakeStairPieces(const FRoomStairs& Flight, float TileSize, float Rise, float StepHeight, const UStaticMesh* Mesh, TArray<FTransform>& OutSteps, TArray<FTransform>& OutBlockers);
+
+	/** The rails round the opening a flight of stairs comes up through, placed as if the floor they stand on were at height 0. */
+	static void MakeStairRails(const FRoomStairs& Flight, const URoomLayout* Above, float TileSize, float RailHeight, const UStaticMesh* Mesh, TArray<FTransform>& OutRails);
+
+	/**
+	 * The component that holds one floor's share of a kind of part. Give it one of the ground floor's components
+	 * (the walls, say) and a floor: floor 0 gives that component back, and a floor above gives that floor's own one.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Rooms|Floors")
+	UInstancedStaticMeshComponent* GetFloorParts(UInstancedStaticMeshComponent* GroundFloorParts, int32 Floor);
+
+	/** The walls, slabs, steps and rails of every floor above the ground floor. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	TArray<UInstancedStaticMeshComponent*> GetUpperFloorParts() const { return TArray<UInstancedStaticMeshComponent*>(UpperFloorParts); }
+
 	// ------------------------------------------------------------- Queries
 
 	/** Where a player should spawn: standing on the start tile. */
@@ -560,6 +625,26 @@ protected:
 	/** Invisible pieces that fill the window openings so the player cannot climb through. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> WindowBlockers;
+
+	/**
+	 * The walls, slabs, steps and rails of the floors above the ground floor: a set for each floor, raised to that
+	 * floor's height, named like WallInstances_Floor2. They carry the tag hide_above_in_playback, so the Player
+	 * Tracker plugin can hide the floors above the ghost when it plays a run back from overhead.
+	 */
+	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> UpperFloorParts;
+
+	/** The steps of every flight of stairs. Only for show: what you walk on is in Stair Blockers. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms")
+	TObjectPtr<UInstancedStaticMeshComponent> StairInstances;
+
+	/** Never drawn: the smooth slope you walk up on each flight of stairs, and the solid block underneath it. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms")
+	TObjectPtr<UInstancedStaticMeshComponent> StairBlockers;
+
+	/** The rails round the opening at the top of each flight of stairs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms")
+	TObjectPtr<UInstancedStaticMeshComponent> RailInstances;
 
 	/** Yellow discs that show where pickups will appear. Editor only: hidden when the game runs. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rooms|Components")

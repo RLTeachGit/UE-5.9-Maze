@@ -25,7 +25,17 @@ enum class ERoomTile : uint8
 	/** A gap in a wall where a door can go. Walkable. */
 	Door,
 	/** A wall with an opening to look through. Not walkable. */
-	Window
+	Window,
+	/** A hole in an upper floor: no floor to stand on, so whatever walks onto it drops to the floor below. O in a floor plan. */
+	Hole,
+	/** Stairs up to the next floor, climbing towards +X. ^ in a floor plan. Walkable. */
+	StairsPlusX UMETA(DisplayName = "Stairs climbing +X"),
+	/** Stairs climbing towards -X. v in a floor plan. */
+	StairsMinusX UMETA(DisplayName = "Stairs climbing -X"),
+	/** Stairs climbing towards +Y. > in a floor plan. */
+	StairsPlusY UMETA(DisplayName = "Stairs climbing +Y"),
+	/** Stairs climbing towards -Y. < in a floor plan. */
+	StairsMinusY UMETA(DisplayName = "Stairs climbing -Y")
 };
 
 /** What a spawn point in a floor plan is for. */
@@ -112,6 +122,33 @@ struct MAZEGENERATOR_API FRoomDoorway
 	/** The room on the high X (or high Y) side of the doorway, or -1 if that side is a corridor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
 	int32 RoomAfter = -1;
+};
+
+/**
+ * One flight of stairs, one tile wide: a line of stair tiles that climbs from this floor to the next one up.
+ * Flights drawn side by side make wider stairs.
+ */
+USTRUCT(BlueprintType)
+struct MAZEGENERATOR_API FRoomStairs
+{
+	GENERATED_BODY()
+
+	/** The lowest tile: where you step on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	FIntPoint Foot = FIntPoint::ZeroValue;
+
+	/** One tile's step uphill: (1, 0), (-1, 0), (0, 1) or (0, -1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	FIntPoint Direction = FIntPoint(1, 0);
+
+	/** How many tiles long the flight is. It climbs one whole floor however long it is, so longer is gentler. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms")
+	int32 Length = 1;
+
+	/** The highest tile of the flight. */
+	FIntPoint Top() const { return Foot + Direction * (Length - 1); }
+	/** The tile you step off onto, on the floor above. */
+	FIntPoint Landing() const { return Foot + Direction * Length; }
 };
 
 /** A rectangle of tiles, used to build floors, walls and roofs from as few pieces as possible. */

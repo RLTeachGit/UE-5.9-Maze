@@ -368,6 +368,9 @@ private:
 		Params.WindowBottom = Actor->WindowBottom;
 		Params.WindowTop = Actor->WindowTop;
 		Params.bBlockWindows = Actor->bBlockWindows;
+		Params.bStairRails = Actor->bStairRails;
+		Params.StairRailHeight = Actor->StairRailHeight;
+		Params.StepHeight = Actor->StepHeight;
 		// Keep the classes alive while the level is switched.
 		TArray<TStrongObjectPtr<UClass>> SpawnClasses;
 		for (const TSubclassOf<AMazePickup>& Class : Actor->PickupClasses)

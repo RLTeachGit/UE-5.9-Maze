@@ -57,6 +57,8 @@ Select the Maze actor and look at the Details panel. The Maze sections are direc
 
 The map shows the walls, the player (an arrow), the start cell (green **S**) and the end cell (red **E**).
 
+In a Room Level with more than one floor, the map shows the floor the player is standing on and says which. Stairs are short bars in **Stairs Color**; fainter bars are stairs coming up from the floor below. The start, the end and tagged actors are shown only on their own floor.
+
 **Mark your own objects:** select any actor, find `Tags` in the `Actor` section of the Details panel, and add the tag `show_on_map`. It appears on the map as a yellow square and follows the actor as it moves.
 
 **Add the map yourself:** untick `Show Map` on the Maze actor, then either
@@ -347,6 +349,9 @@ Instead of a generated level you can draw your own in Excel (or Numbers, or Goog
 | `E1`, `E2`, ... | An enemy. The number picks the entry in **Enemy Classes** |
 | `T1`, `T2`, ... | A teleporter to level 1, level 2, ... |
 | `:` | Corridor floor (optional: it only affects where roof lights go) |
+| `O` | A hole in an upper floor |
+| `^` `v` `<` `>` | One tile of stairs up to the next floor; the arrow points uphill |
+| `FLOOR` | On a row of its own: everything under it is the next floor up |
 | empty | Nothing |
 
 Tips for drawing: make the columns narrow so the cells are square, and use conditional formatting to colour the symbols. A title, a legend and notes are fine anywhere on the sheet, as long as at least one empty row or column separates them from the plan. Walls are only built next to floor, so the outline does not have to be a rectangle.
@@ -392,6 +397,31 @@ Other ways to say where a teleporter goes, on the Room Level actor:
 - **Teleport Level Prefix** (advanced) sets the name to look for, for example `Stage` to find `Stage2`.
 
 To change how the pad looks, make a Blueprint child of **Room Teleporter** and choose it as **Teleporter Class** (advanced). Blueprint nodes: `Teleport To Level`, `Go To Floor Plan`, `Move Players To Start`, and the **Teleported** event.
+
+### Floors and stairs
+
+A plan can have floors above the ground floor, drawn one under the other on the same sheet.
+
+- **A `FLOOR` row** (or `FLOOR 2`, `FLOOR 3`) on a row of its own starts the next floor up. Draw each floor in the same columns as the ground floor: the floors are laid on top of each other cell for cell.
+- **Stairs** are a run of arrows on the lower floor, pointing uphill: `>` climbs along +Y (right on the sheet), `<` along -Y, `^` along +X (up the sheet), `v` along -X. Runs side by side make one wider flight. The cells above a flight are cut out of the next floor, and that floor needs floor in the cell just past the top arrow.
+- **How long:** stairs steeper than 44 degrees cannot be walked up, so with the default sizes a run needs at least 4 arrows. Floor Plan Problem says how many a short run needs.
+- **A hole** is the letter `O` on an upper floor. On the ground floor it is plain floor.
+- **One `S` and at most one `X`** in the whole level, on any floor. Doorways, windows, pickups and enemies are numbered through all the floors, ground floor first.
+- **Checks:** Floor Plan Problem reports stairs that are too steep, stairs with nowhere to step on or off, and any part of the level that cannot be reached from the start. The level is built anyway. Arrows on the top floor, or in a plan with one floor, become plain floor.
+
+Floors are Wall Height plus the floor's thickness apart (320 by default). Only the top floor has a roof; the others have lights under the floor above whether Roof is ticked or not.
+
+The steps are for show. Under them is a hidden slope the player walks on, so **Step Height** changes only the look. **Stair Rails** and **Stair Rail Height** set the rails round each opening.
+
+| For | Nodes |
+| --- | --- |
+| Floors | Get Num Floors, Get Floor Height, Get Floor At World Location, Get Floor Tile World Location, Get Doorway Floor, Get Spawn Point Floor |
+| A floor's parts | Get Floor Parts, Get Upper Floor Parts |
+| Layout (from Get Layout) | Get Num Floors, Get Floor, Get Stairs, Is Whole Level Reachable, Get Plan Warnings |
+
+Each upper floor has its own wall, floor, step and rail components, named like `WallInstances_Floor2` and raised to that floor's height. They carry the tag `hide_above_in_playback`, which the Player Tracker plugin uses to hide the floors above the ghost in an overhead replay.
+
+The overhead map shows the floor the player is on, with a *Floor 1 of 2* label and bars for the stairs (**Stairs Color**).
 
 ### Levels you build yourself
 
@@ -462,7 +492,7 @@ Suggested content layout, already created in this project: `Content/Rooms`.
 
 A maze loaded from a file into a Maze actor is not saved with the level. Bake it if you want to keep it.
 
-The Room Level actor has a **Bake To Level** button too. Its level has one Static Mesh actor per wall, floor and roof piece, a **Room Doorway Marker** in every doorway (tagged `Doorway`, with the opening's width, height and depth), the doors from Door Class if one is set, the pickups and enemies (or a Target Point tagged `Pickup1`, `Enemy2` and so on where no class is set), a Room Teleporter on each `T` tile that opens the map with its number, a Player Start, an exit marker tagged `MazeExit`, and lighting.
+The Room Level actor has a **Bake To Level** button too. Its level has one Static Mesh actor per wall, floor and roof piece, a **Room Doorway Marker** in every doorway (tagged `Doorway`, with the opening's width, height and depth), the doors from Door Class if one is set, the pickups and enemies (or a Target Point tagged `Pickup1`, `Enemy2` and so on where no class is set), a Room Teleporter on each `T` tile that opens the map with its number, a Player Start, an exit marker tagged `MazeExit`, and lighting. Every floor is baked, with the stairs between them: the pieces of upper floors are named `F2_Wall_0`, `F3_Floor_1` and so on, and the stairs are in the `Rooms/Stairs` folder (steps to look at, and hidden blockers to walk on).
 
 ## Coordinates
 

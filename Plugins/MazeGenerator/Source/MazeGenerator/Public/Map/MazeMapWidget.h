@@ -109,6 +109,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map|Colours")
 	FLinearColor EndColor = FLinearColor(1.f, 0.15f, 0.1f);
 
+	/** Colour of the bars that mark stairs, in a level with more than one floor. Stairs coming up from the floor below are drawn fainter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map|Colours")
+	FLinearColor StairsColor = FLinearColor(0.35f, 0.8f, 1.f, 0.9f);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Map|Colours")
 	FLinearColor TaggedActorColor = FLinearColor(1.f, 0.85f, 0.1f);
 
@@ -137,6 +141,21 @@ private:
 		int32 Revision = 0;
 		/** Room levels only: walls are drawn as one line through the middle of the wall tiles. */
 		bool bThinWalls = false;
+		/** Room levels with more than one floor: the level, the floor being drawn, and the plan of the floor under it. */
+		const URoomLayout* Below = nullptr;
+		/** How far each floor is above the one below. */
+		float FloorStep = 0.f;
+		/** The floor a place in the world is on, going by its height. */
+		int32 FloorAt(const FVector& WorldLocation) const
+		{
+			// A slab's thickness below a floor still counts as that floor.
+			const double Up = Transform.InverseTransformPosition(WorldLocation).Z + 20.0;
+			return FloorStep > 1.f ? FMath::Clamp(FMath::FloorToInt32(Up / FloorStep), 0, NumFloors - 1) : 0;
+		}
+		int32 Floor = 0;
+		int32 NumFloors = 1;
+		bool bStartHere = true;
+		bool bEndHere = true;
 	};
 	bool FindSource(FSource& OutSource) const;
 

@@ -39,6 +39,10 @@ class AActor;
 /** Everything needed to turn a room layout into a level. Meshes left empty use the engine cube. */
 struct FRoomBakeParams
 {
+	/** Stairs between floors: rails round the openings, and how tall the steps are drawn. */
+	bool bStairRails = true;
+	float StairRailHeight = 100.f;
+	float StepHeight = 20.f;
 	const URoomLayout* Layout = nullptr;
 	float TileSize = 100.f;
 	float WallHeight = 300.f;
@@ -93,6 +97,12 @@ namespace MazeLevelBaker
 
 	/** Save the level that is open. Returns false and explains in OutError if it could not be saved. */
 	bool SaveLevel(const FString& PackageName, FText& OutError);
+
+	/**
+	 * Put a room layout into a world as ordinary actors: every floor, the stairs between them, doorway markers,
+	 * a Player Start, an exit marker and lighting. What Bake Rooms To New Level fills its new level with.
+	 */
+	void SpawnRoomsInWorld(UWorld* World, const FRoomBakeParams& Params);
 
 	/**
 	 * Create a new level asset containing a room layout as ordinary Static Mesh actors, plus doorway markers,

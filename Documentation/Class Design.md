@@ -171,7 +171,7 @@ classDiagram
 | Class | Its one job |
 |---|---|
 | **Room Floor Plan** | An asset holding the letters typed in a spreadsheet. It is the designer's drawing, stored. |
-| **Room Layout** | Knows the plan as tiles: which are floor, where the rooms and doorways are, where things spawn. No meshes. |
+| **Room Layout** | Knows the plan as tiles: which are floor, where the rooms and doorways are, where things spawn, where stairs climb. No meshes. A level with more floors is one layout holding another layout for each floor above. |
 | **Room Layout Generator** | Knows one way of inventing a layout. **Scatter** is the one supplied. |
 | **Room Level Actor** | Shows a layout in the level, and fills it with pickups, enemies and teleporters when the game starts. |
 | **Room Teleporter** | A pad that asks its level to move the player to another floor plan. |
@@ -189,6 +189,8 @@ flowchart LR
     L --> M["Maze Map Widget<br/>overhead map"]
     L --> T["Tests"]
 ```
+
+**A second floor is another layout, not a new kind of thing.** When floors were added, no "building" class was written. The ground floor's Room Layout simply holds one more Room Layout for each floor above, and every question that already worked for one floor (is this tile floor? where are the doorways?) works for each of them unchanged. Only the questions that span floors are new: where the stairs are, and whether the whole level can be reached from the start. The actor builds a level by doing for each floor what it already did for one, a floor's height further up. Reusing a class you already trust, by letting an object hold more of its own kind, is often cheaper and safer than inventing a new one.
 
 **The teleporter asks, it does not do.** A Room Teleporter does not load a level itself. It tells the Room Level "the player wants level 2" and the Room Level decides how. So the knowledge of how levels are swapped lives in one place.
 
@@ -470,7 +472,7 @@ classDiagram
 
 **Settings shared by everyone live in one place.** Mouse sensitivity is a project setting, not a value on each character. Change it once and every level follows. A character can still opt out and use its own, which is the "sensible default, overridable" idea again.
 
-**The map reads data, never the level.** Maze Map Widget draws from a grid or a layout. It does not look at walls in the world. That is why it can draw a maze, a room level and a baked level with the same code: all three hand it the same kind of data.
+**The map reads data, never the level.** Maze Map Widget draws from a grid or a layout. It does not look at walls in the world. That is why it can draw a maze, a room level and a baked level with the same code: all three hand it the same kind of data. Floors cost it almost nothing for the same reason: it asks the layout for the floor the player is standing on and draws that one as it always did.
 
 ## 7. Player Tracker: a plugin that knows nothing about mazes
 
@@ -578,7 +580,7 @@ There is one place where the two plugins must cooperate. A Room Level can swap i
 
 The obvious way is for the Player Tracker to refer to Room Level Actor. That would chain the two plugins together: you could no longer use the tracker without the mazes.
 
-Instead they agree on two tiny conventions and nothing else.
+Instead they agree on a few tiny conventions and nothing else.
 
 ```mermaid
 sequenceDiagram
@@ -603,10 +605,13 @@ sequenceDiagram
 |---|---|---|
 | A **tag** starting `tracker_area:` followed by a name | Whatever knows which layout is showing | The Player Tracker |
 | A **function** named `ShowTrackerArea` with one text input | Whatever can change the layout | The Player Tracker, during playback |
+| The **tags** `hide_in_playback` and `hide_above_in_playback` | Whatever would block the view from overhead: a roof, or the parts of an upper floor | The Player Tracker, during playback. The first is hidden throughout; the second only while it is higher than the ghost |
 
 ### Why it is built this way
 
 **Each plugin depends on an agreement, not on the other plugin.** The tracker looks for a tag and a function name. It does not care what kind of actor has them. Room Level supplies both, and so could an actor in your own project, written entirely in Blueprint.
+
+**The same trick solved upper floors.** Playing back a run in a two-floor level, the upper floor hid the ghost downstairs. The tracker was not taught about floors. Room Level puts each upper floor's parts in components of their own, at that floor's height, with a tag; the tracker hides any tagged component that is above the ghost. Neither side needed to know more about the other than one word.
 
 **It degrades gently.** With no tagged actor, the tracker simply records one path per map. With a tag but no function, paths are kept apart but playback does not change the level. Each extra piece of cooperation is optional. A design where the absence of one part breaks everything is fragile; a design where it just does a little less is robust.
 

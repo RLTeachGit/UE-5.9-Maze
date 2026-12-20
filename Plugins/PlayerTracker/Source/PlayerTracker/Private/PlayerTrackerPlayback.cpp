@@ -398,6 +398,8 @@ void APlayerTrackerPlayback::UpdateCamera()
 		Camera->SetWorldLocationAndRotation(Target + FVector(-Offset, 0.0, Offset), FRotator(-45.0, 0.0, 0.0));
 	}
 
+	UpdateHiddenAbove();
+
 	// Event names turn to face whoever is watching.
 	const UWorld* World = GetWorld();
 	const APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
@@ -432,6 +434,7 @@ void APlayerTrackerPlayback::TakeView()
 	PlayerController->SetIgnoreLookInput(true);
 	bTookView = true;
 	HideTagged();
+	UpdateHiddenAbove();
 }
 
 void APlayerTrackerPlayback::HideTagged()
@@ -469,8 +472,70 @@ void APlayerTrackerPlayback::HideTagged()
 	}
 }
 
+void APlayerTrackerPlayback::UpdateHiddenAbove()
+{
+	UWorld* World = GetWorld();
+	if (!World || !bTookView || HideAboveTag.IsNone() || !Ghost)
+	{
+		return;
+	}
+	// Finding the tagged components means looking at every actor, so only do it now and then.
+	if (World->GetTimeSeconds() >= NextAboveSearchTime)
+	{
+		NextAboveSearchTime = World->GetTimeSeconds() + 0.5;
+		AboveCandidates.Reset();
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (*It == this)
+			{
+				continue;
+			}
+			for (UActorComponent* Component : It->GetComponents())
+			{
+				USceneComponent* Scene = Cast<USceneComponent>(Component);
+				if (Scene && Scene->ComponentHasTag(HideAboveTag))
+				{
+					AboveCandidates.Add(Scene);
+				}
+			}
+		}
+	}
+
+	const double GhostHeight = Ghost->GetComponentLocation().Z;
+	for (const TWeakObjectPtr<USceneComponent>& Candidate : AboveCandidates)
+	{
+		USceneComponent* Scene = Candidate.Get();
+		if (!Scene)
+		{
+			continue;
+		}
+		const bool bAbove = Scene->GetComponentLocation().Z > GhostHeight;
+		const bool bHiddenByThis = HiddenAbove.Contains(Scene);
+		if (bAbove && !bHiddenByThis && Scene->IsVisible())
+		{
+			Scene->SetVisibility(false);
+			HiddenAbove.Add(Scene);
+		}
+		else if (!bAbove && bHiddenByThis)
+		{
+			Scene->SetVisibility(true);
+			HiddenAbove.Remove(Scene);
+		}
+	}
+}
+
 void APlayerTrackerPlayback::ShowHidden()
 {
+	for (const TWeakObjectPtr<USceneComponent>& Component : HiddenAbove)
+	{
+		if (Component.IsValid())
+		{
+			Component->SetVisibility(true);
+		}
+	}
+	HiddenAbove.Reset();
+	AboveCandidates.Reset();
+	NextAboveSearchTime = 0.0;
 	for (const TWeakObjectPtr<AActor>& Actor : HiddenActors)
 	{
 		if (Actor.IsValid())

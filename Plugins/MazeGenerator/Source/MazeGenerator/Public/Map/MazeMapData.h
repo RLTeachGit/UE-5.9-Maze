@@ -33,6 +33,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Instanced, Category = "Maze")
 	TObjectPtr<URoomLayout> RoomLayout;
 
+	/** With a Room Layout that has more than one floor: how far each floor is above the one below. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze")
+	float FloorHeight = 320.f;
+
 	/** Store a copy of a grid in this actor. */
 	void SetMaze(const UMazeGrid* Source, float InCellSize);
 

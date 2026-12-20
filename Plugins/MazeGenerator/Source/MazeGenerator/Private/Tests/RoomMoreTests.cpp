@@ -11,6 +11,7 @@
 #include "HAL/FileManager.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Engine/TargetPoint.h"
 #include "TimerManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Rooms/RoomLayout.h"
@@ -552,6 +553,406 @@ bool FRoomReplayTest::RunTest(const FString&)
 		// Going on with the game afterwards names layouts as before.
 		TestTrue(TEXT("After a replay a new plan builds as usual"), Rooms->BuildFromFloorPlanText(PlanA) && AreaTagOf(Rooms) == TEXT("tracker_area:") + AreaA);
 		TestEqual(TEXT("with its own pickups"), Rooms->GetSpawnedPickupsAndEnemies().Num(), 2);
+	}
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRoomFloorsTest, "Maze.Rooms.Floors", MoreRoomTestFlags)
+bool FRoomFloorsTest::RunTest(const FString& Parameters)
+{
+	// The enemy in the plan is deliberately left without a class, which the level reports in the log.
+	AddExpectedMessage(TEXT("nothing is set for them"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+	// Its two floors have no stairs between them, which is reported too.
+	AddExpectedMessage(TEXT("cannot be reached from the start"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+
+	// Two floors on one sheet. The top line of each is furthest along +X, and column A is Y = 0 on both.
+	const TCHAR* const TwoFloors =
+		TEXT("#,#,#,#,#,#,#\n")
+		TEXT("#,S,.,#,.,.,#\n")
+		TEXT("#,.,.,D,.,.,#\n")
+		TEXT("#,.,.,#,.,E1,#\n")
+		TEXT("#,#,#,#,#,#,#\n")
+		TEXT("FLOOR\n")
+		TEXT("#,#,#,#,#,#,#\n")
+		TEXT("#,.,.,#,.,X,#\n")
+		TEXT("#,.,.,D,O,.,#\n")
+		TEXT("#,.,.,#,.,P1,#\n")
+		TEXT("#,#,#,#,#,#,#\n");
+
+	FString Error;
+	URoomLayout* Plan = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	TestTrue(TEXT("a plan with two floors loads"), Plan->FromFloorPlanText(TwoFloors, Error));
+	TestEqual(TEXT("it has two floors"), Plan->GetNumFloors(), 2);
+	URoomLayout* Upper = Plan->GetFloor(1);
+	TestTrue(TEXT("floor 0 is the layout itself, and there is no floor 2"), Plan->GetFloor(0) == Plan && Upper && Upper != Plan && Plan->GetFloor(2) == nullptr);
+	if (!Upper)
+	{
+		return false;
+	}
+	TestTrue(TEXT("both floors are the same size"), Upper->GetWidth() == Plan->GetWidth() && Upper->GetHeight() == Plan->GetHeight() && Plan->GetWidth() == 5 && Plan->GetHeight() == 7);
+	TestTrue(TEXT("O is a hole: not floor, not wall"), Upper->GetTile(FIntPoint(2, 4)) == ERoomTile::Hole && !Upper->IsWalkable(FIntPoint(2, 4)) && !Upper->IsWall(FIntPoint(2, 4)));
+	TestTrue(TEXT("the ground floor has floor under the hole"), Plan->GetTile(FIntPoint(2, 4)) == ERoomTile::Room);
+	TestTrue(TEXT("the start is downstairs"), Plan->StartFloor == 0 && Plan->StartTile == FIntPoint(3, 1) && Plan->HasStart());
+	TestTrue(TEXT("the end is upstairs"), Plan->EndFloor == 1 && Plan->EndTile == FIntPoint(3, 5) && Plan->HasEnd());
+	TestTrue(TEXT("each floor has its own doorway"), Plan->GetDoorways().Num() == 1 && Upper->GetDoorways().Num() == 1);
+	TestTrue(TEXT("and its own pickups and enemies"), Plan->GetSpawnPoints().Num() == 1 && Plan->GetSpawnPoints()[0].Kind == ERoomSpawnKind::Enemy
+		&& Upper->GetSpawnPoints().Num() == 1 && Upper->GetSpawnPoints()[0].Kind == ERoomSpawnKind::Pickup && Upper->GetSpawnPoints()[0].Tile == FIntPoint(1, 5));
+
+	// The slab leaves the hole open; the roof covers it.
+	const auto Covers = [](const TArray<FRoomRect>& Rects, FIntPoint Tile)
+	{
+		for (const FRoomRect& Rect : Rects)
+		{
+			if (Tile.X >= Rect.Min.X && Tile.Y >= Rect.Min.Y && Tile.X < Rect.Min.X + Rect.Size.X && Tile.Y < Rect.Min.Y + Rect.Size.Y)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	TestTrue(TEXT("no slab over the hole"), !Covers(Upper->GetSlabRects(), FIntPoint(2, 4)) && Covers(Upper->GetSlabRects(), FIntPoint(2, 5)) && Covers(Upper->GetSlabRects(), FIntPoint(0, 0)));
+	TestTrue(TEXT("no floor in the hole either"), !Covers(Upper->GetFloorRects(), FIntPoint(2, 4)));
+	TestTrue(TEXT("the roof covers the hole"), Covers(Upper->GetRoofRects(), FIntPoint(2, 4)));
+	TestEqual(TEXT("the floor above covers all of the floor below"), Plan->GetOpenRoofRects(Upper).Num(), 0);
+
+	// A floor drawn further along the sheet stays where it was drawn, instead of sliding to the corner.
+	URoomLayout* Offset = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	TestTrue(TEXT("a small upper floor loads"), Offset->FromFloorPlanText(TEXT("#,#,#,#,#\n#,.,.,.,#\n#,.,.,.,#\n#,#,#,#,#\nFLOOR 2\n,,#,#,#\n,,#,.,#\n,,#,#,#\n"), Error));
+	if (URoomLayout* Small = Offset->GetFloor(1))
+	{
+		TestTrue(TEXT("it is as big as the ground floor"), Small->GetWidth() == 4 && Small->GetHeight() == 5);
+		TestTrue(TEXT("and stands over the same cells"), Small->GetTile(FIntPoint(2, 3)) == ERoomTile::Room && Small->GetTile(FIntPoint(2, 1)) == ERoomTile::Solid && Small->GetNumWalkableTiles() == 1);
+		TestTrue(TEXT("the ground floor needs a roof where nothing is above it"), Covers(Offset->GetOpenRoofRects(Small), FIntPoint(2, 1)) && !Covers(Offset->GetOpenRoofRects(Small), FIntPoint(2, 3)));
+	}
+	else
+	{
+		AddError(TEXT("the small upper floor is missing"));
+	}
+
+	// Saved and loaded again, it is the same level.
+	const FString Csv = Plan->ToFloorPlanCsv();
+	TestTrue(TEXT("the saved sheet has a FLOOR row and an O"), Csv.Contains(TEXT("FLOOR 2")) && Csv.Contains(TEXT(",O,")));
+	URoomLayout* Again = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	TestTrue(TEXT("the saved sheet loads"), Again->FromFloorPlanText(Csv, Error));
+	TestTrue(TEXT("and is the same"), Again->GetNumFloors() == 2 && Again->GetFloor(1) && Again->GetFloor(1)->GetTile(FIntPoint(2, 4)) == ERoomTile::Hole
+		&& Again->EndFloor == 1 && Again->EndTile == Plan->EndTile && Again->StartFloor == 0 && Again->StartTile == Plan->StartTile
+		&& Again->GetFloor(1)->GetSpawnPoints().Num() == 1 && Again->GetFloor(1)->GetNumWalkableTiles() == Upper->GetNumWalkableTiles());
+	URoomLayout* Copy = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	Copy->CopyFrom(Plan);
+	TestTrue(TEXT("a copy has its own floors"), Copy->GetNumFloors() == 2 && Copy->GetFloor(1) != Upper && Copy->GetFloor(1)->GetTile(FIntPoint(2, 4)) == ERoomTile::Hole && Copy->EndFloor == 1);
+
+	// Plain text plans can have floors too.
+	TestTrue(TEXT("a text plan with floors loads"), Again->FromFloorPlanText(TEXT("#####\n#S..#\n#####\nFLOOR\n#####\n#.O.#\n#####\n"), Error));
+	TestTrue(TEXT("and has its hole"), Again->GetNumFloors() == 2 && Again->GetFloor(1)->GetTile(FIntPoint(1, 2)) == ERoomTile::Hole);
+	TestTrue(TEXT("its text has the floor in it"), Again->ToFloorPlanText().Contains(TEXT("FLOOR")) && Again->ToFloorPlanText().Contains(TEXT("O")));
+
+	// One floor is still one floor, and a hole in the ground is just floor.
+	TestTrue(TEXT("a one floor plan loads"), Again->FromFloorPlanText(TEXT("#,#,#,#\n#,S,O,#\n#,.,.,#\n#,#,#,#\n"), Error));
+	TestTrue(TEXT("with one floor and no hole"), Again->GetNumFloors() == 1 && Again->GetTile(FIntPoint(2, 2)) == ERoomTile::Room);
+	TestTrue(TEXT("FLOOR above the first floor is allowed"), Again->FromFloorPlanText(TEXT("FLOOR 1\n#,#,#,#\n#,S,.,#\n#,.,.,#\n#,#,#,#\n"), Error) && Again->GetNumFloors() == 1);
+	TestTrue(TEXT("a note that only mentions a floor is not a FLOOR row"), Again->FromFloorPlanText(TEXT("#,#,#,#,,\n#,S,.,#,,\n#,.,.,#,,floor is .\n#,#,#,#,,\n"), Error) && Again->GetNumFloors() == 1);
+
+	// Mistakes are refused, and say which floor.
+	TestFalse(TEXT("a start on each floor is refused"), Again->FromFloorPlanText(TEXT("#,#,#\n#,S,#\n#,#,#\nFLOOR\n#,#,#\n#,S,#\n#,#,#\n"), Error));
+	TestTrue(TEXT("and says why"), Error.Contains(TEXT("more than one")));
+	TestFalse(TEXT("an empty floor is refused"), Again->FromFloorPlanText(TEXT("#,#,#\n#,S,#\n#,#,#\nFLOOR\nFLOOR\n#,#,#\n#,.,#\n#,#,#\n"), Error));
+	TestTrue(TEXT("and says which"), Error.Contains(TEXT("Floor 2")));
+	TestFalse(TEXT("a floor with nothing to stand on is refused"), Again->FromFloorPlanText(TEXT("#,#,#\n#,S,#\n#,#,#\nFLOOR\n#,#,#\n#,O,#\n#,#,#\n"), Error));
+	TestTrue(TEXT("and says which"), Error.Contains(TEXT("Floor 2")));
+	TestFalse(TEXT("a typing mistake upstairs is refused"), Again->FromFloorPlanText(TEXT("#,#,#\n#,S,#\n#,#,#\nFLOOR\n#,#,#\n#,Q,#\n#,.,#\n#,#,#\n"), Error));
+	TestTrue(TEXT("and names the cell on the sheet"), Error.Contains(TEXT("Floor 2")) && Error.Contains(TEXT("B6")));
+	TestTrue(TEXT("a bad plan leaves the old one alone"), Again->GetNumFloors() == 1 && Again->GetNumWalkableTiles() > 0);
+
+	// ---- Built by a Room Level.
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+	Context.SetCurrentWorld(World);
+	ARoomLevelActor* Rooms = World->SpawnActor<ARoomLevelActor>(FVector(1000.0, 2000.0, 50.0), FRotator::ZeroRotator);
+	TestNotNull(TEXT("actor spawned"), Rooms);
+	if (Rooms && Rooms->BuildFromFloorPlanText(TwoFloors) && Rooms->GetLayout() && Rooms->GetLayout()->GetNumFloors() == 2)
+	{
+		const URoomLayout* Layout = Rooms->GetLayout();
+		const URoomLayout* Above = Layout->GetFloor(1);
+		const float Step = Rooms->WallHeight + 20.f;   // One wall and one slab.
+		TestTrue(TEXT("with no stairs, upstairs cannot be reached, and it says so"), Rooms->FloorPlanProblem.Contains(TEXT("cannot be reached from the start")));
+		TestEqual(TEXT("two floors"), Rooms->GetNumFloors(), 2);
+		TestEqual(TEXT("the ground floor is at 0"), Rooms->GetFloorHeight(0), 0.f);
+		TestEqual(TEXT("the next is one wall and one slab up"), Rooms->GetFloorHeight(1), Step);
+
+		const auto FindParts = [Rooms](const TCHAR* Name)
+		{
+			TArray<UInstancedStaticMeshComponent*> Parts;
+			Rooms->GetComponents<UInstancedStaticMeshComponent>(Parts);
+			for (UInstancedStaticMeshComponent* Part : Parts)
+			{
+				if (Part->GetName() == Name)
+				{
+					return Part;
+				}
+			}
+			return (UInstancedStaticMeshComponent*)nullptr;
+		};
+		UInstancedStaticMeshComponent* Walls = FindParts(TEXT("WallInstances"));
+		UInstancedStaticMeshComponent* Floors = FindParts(TEXT("FloorInstances"));
+		UInstancedStaticMeshComponent* Roof = FindParts(TEXT("RoofInstances"));
+		// The upper floor has parts of its own, raised to its height, which playback can hide.
+		UInstancedStaticMeshComponent* UpperWalls = FindParts(TEXT("WallInstances_Floor2"));
+		UInstancedStaticMeshComponent* UpperFloors = FindParts(TEXT("FloorInstances_Floor2"));
+		TestTrue(TEXT("the upper floor has its own parts"), UpperWalls && UpperFloors && Rooms->GetUpperFloorParts().Contains(UpperWalls) && Rooms->GetUpperFloorParts().Contains(UpperFloors));
+		if (Walls && Floors && Roof && UpperWalls && UpperFloors)
+		{
+			TestTrue(TEXT("raised to its height"), FMath::IsNearlyEqual(UpperWalls->GetComponentLocation().Z, 50.0 + Step, 0.01) && FMath::IsNearlyEqual(UpperFloors->GetRelativeLocation().Z, Step, 0.01));
+			TestTrue(TEXT("tagged for playback to hide when the ghost is below"), UpperWalls->ComponentHasTag(TEXT("hide_above_in_playback")) && UpperFloors->ComponentHasTag(TEXT("hide_above_in_playback"))
+				&& !Walls->ComponentHasTag(TEXT("hide_above_in_playback")));
+			TestTrue(TEXT("solid like the ground floor's"), UpperWalls->GetCollisionEnabled() == Walls->GetCollisionEnabled() && UpperFloors->GetCollisionProfileName() == Floors->GetCollisionProfileName());
+			TestTrue(TEXT("Get Floor Parts finds them"), Rooms->GetFloorParts(Walls, 1) == UpperWalls && Rooms->GetFloorParts(Walls, 0) == Walls);
+			TestEqual(TEXT("ground floor walls"), Walls->GetInstanceCount(), Layout->GetThinWallBoxes(0.25f).Num() + Layout->GetDoorways().Num());
+			TestEqual(TEXT("upper floor walls"), UpperWalls->GetInstanceCount(), Above->GetThinWallBoxes(0.25f).Num() + Above->GetDoorways().Num());
+			TestEqual(TEXT("ground floor slab"), Floors->GetInstanceCount(), Layout->GetSlabRects().Num());
+			TestEqual(TEXT("upper floor slab"), UpperFloors->GetInstanceCount(), Above->GetSlabRects().Num());
+			// How high does each piece stand? Half of them start at each level.
+			const auto CountAtOrAbove = [Rooms](const UInstancedStaticMeshComponent* Parts, double Height)
+			{
+				int32 Count = 0;
+				for (int32 Index = 0; Index < Parts->GetInstanceCount(); ++Index)
+				{
+					FTransform Piece;
+					Parts->GetInstanceTransform(Index, Piece, true);
+					Count += (Piece.GetLocation().Z - Rooms->GetActorLocation().Z) >= Height ? 1 : 0;
+				}
+				return Count;
+			};
+			TestEqual(TEXT("the upper slab is upstairs"), CountAtOrAbove(UpperFloors, Step - 25.0), Above->GetSlabRects().Num());
+			TestEqual(TEXT("and the ground floor's is not"), CountAtOrAbove(Floors, Step - 25.0), 0);
+			TestEqual(TEXT("no roof unless asked for"), Roof->GetInstanceCount(), 0);
+			Rooms->bRoof = true;
+			Rooms->OnConstruction(Rooms->GetActorTransform());
+			TestEqual(TEXT("only the top floor needs a roof here"), Roof->GetInstanceCount(), Rooms->GetLayout()->GetFloor(1)->GetRoofRects().Num());
+			TestEqual(TEXT("and it is above the top floor"), CountAtOrAbove(Roof, Step + Rooms->WallHeight - 1.0), Roof->GetInstanceCount());
+			Rooms->bRoof = false;
+			Rooms->OnConstruction(Rooms->GetActorTransform());
+			TestTrue(TEXT("rebuilding uses the same parts again"), FindParts(TEXT("WallInstances_Floor2")) == UpperWalls && UpperWalls->GetInstanceCount() == Above->GetThinWallBoxes(0.25f).Num() + Above->GetDoorways().Num());
+		}
+		else
+		{
+			AddError(TEXT("the level's parts are missing"));
+		}
+
+		// Doorways, pickups and enemies are numbered through both floors, ground floor first.
+		TestEqual(TEXT("two doorways in all"), Rooms->GetNumDoorways(), 2);
+		TestTrue(TEXT("one on each floor"), Rooms->GetDoorwayFloor(0) == 0 && Rooms->GetDoorwayFloor(1) == 1);
+		TestTrue(TEXT("the upper doorway is upstairs, straight above the lower one"),
+			FMath::IsNearlyEqual(Rooms->GetDoorwayTransform(0).GetLocation().Z, 50.0, 0.01) && FMath::IsNearlyEqual(Rooms->GetDoorwayTransform(1).GetLocation().Z, 50.0 + Step, 0.01)
+			&& FVector::DistXY(Rooms->GetDoorwayTransform(0).GetLocation(), Rooms->GetDoorwayTransform(1).GetLocation()) < 0.01);
+		TestTrue(TEXT("both doorways have a size"), Rooms->GetDoorwaySize(1).Equals(Rooms->GetDoorwaySize(0)) && Rooms->GetDoorwaySize(1).Z > 0.0 && Rooms->GetDoorwaySize(2).IsZero());
+		TestEqual(TEXT("two things to make"), Rooms->GetSpawnPoints().Num(), 2);
+		TestTrue(TEXT("the enemy downstairs and the pickup upstairs"), Rooms->GetSpawnPointFloor(0) == 0 && Rooms->GetSpawnPointFloor(1) == 1
+			&& FMath::IsNearlyEqual(Rooms->GetSpawnPointWorldLocation(0).Z, 50.0, 0.01) && FMath::IsNearlyEqual(Rooms->GetSpawnPointWorldLocation(1).Z, 50.0 + Step, 0.01));
+		TestTrue(TEXT("a tile on a floor"), Rooms->GetFloorTileWorldLocation(1, FIntPoint(1, 5)).Equals(Rooms->GetSpawnPointWorldLocation(1), 0.01));
+		TestTrue(TEXT("which floor a place is on"), Rooms->GetFloorAtWorldLocation(Rooms->GetActorLocation() + FVector(0.0, 0.0, 100.0)) == 0
+			&& Rooms->GetFloorAtWorldLocation(Rooms->GetActorLocation() + FVector(0.0, 0.0, Step + 100.0)) == 1
+			&& Rooms->GetFloorAtWorldLocation(Rooms->GetActorLocation() + FVector(0.0, 0.0, Step)) == 1
+			&& Rooms->GetFloorAtWorldLocation(Rooms->GetActorLocation() + FVector(0.0, 0.0, 5000.0)) == 1);
+		TestTrue(TEXT("the player starts downstairs"), FMath::IsNearlyEqual(Rooms->GetPlayerStartTransform().GetLocation().Z, 150.0, 0.01));
+
+		// Doors and pickups are made on the floor they were drawn on.
+		Rooms->DoorClass = ATargetPoint::StaticClass();
+		Rooms->SpawnDoors();
+		const TArray<AActor*> Doors = Rooms->GetSpawnedDoors();
+		TestTrue(TEXT("a door on each floor"), Doors.Num() == 2 && Doors[0] && Doors[1]
+			&& FMath::IsNearlyEqual(Doors[0]->GetActorLocation().Z, 50.0, 0.01) && FMath::IsNearlyEqual(Doors[1]->GetActorLocation().Z, 50.0 + Step, 0.01));
+		Rooms->PickupClasses = { AMazePickup::StaticClass() };
+		Rooms->SpawnPickupsAndEnemies();
+		const TArray<AActor*> Made = Rooms->GetSpawnedPickupsAndEnemies();
+		TestTrue(TEXT("the pickup is upstairs"), Made.Num() == 1 && FMath::IsNearlyEqual(Made[0]->GetActorLocation().Z, 50.0 + Step, 0.01));
+	}
+	else
+	{
+		AddError(TEXT("the Room Level did not build the two floor plan"));
+	}
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRoomStairsTest, "Maze.Rooms.Stairs", MoreRoomTestFlags)
+bool FRoomStairsTest::RunTest(const FString& Parameters)
+{
+	// Stairs that are too short are built anyway and reported in the log.
+	AddExpectedMessage(TEXT("too steep"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+
+	// Four arrows climbing to the right. Upstairs is drawn as plain floor: the stairs open it for themselves.
+	const TCHAR* const Upstairs =
+		TEXT("FLOOR\n")
+		TEXT("#,#,#,#,#,#,#,#,#\n")
+		TEXT("#,.,.,.,.,.,.,X,#\n")
+		TEXT("#,.,.,.,.,.,.,.,#\n")
+		TEXT("#,.,.,.,.,.,.,.,#\n")
+		TEXT("#,#,#,#,#,#,#,#,#\n");
+	const FString WithStairs = FString(
+		TEXT("#,#,#,#,#,#,#,#,#\n")
+		TEXT("#,S,.,.,.,.,.,.,#\n")
+		TEXT("#,.,>,>,>,>,.,.,#\n")
+		TEXT("#,.,.,.,.,.,.,.,#\n")
+		TEXT("#,#,#,#,#,#,#,#,#\n")) + Upstairs;
+
+	FString Error;
+	URoomLayout* Plan = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	TestTrue(TEXT("a plan with stairs loads"), Plan->FromFloorPlanText(WithStairs, Error));
+	URoomLayout* Upper = Plan->GetFloor(1);
+	if (!Upper)
+	{
+		AddError(TEXT("there is no upper floor"));
+		return false;
+	}
+	TestEqual(TEXT("one flight"), Plan->GetStairs().Num(), 1);
+	if (Plan->GetStairs().Num() == 1)
+	{
+		const FRoomStairs& Flight = Plan->GetStairs()[0];
+		TestTrue(TEXT("from the first arrow, climbing +Y, four long"), Flight.Foot == FIntPoint(2, 2) && Flight.Direction == FIntPoint(0, 1) && Flight.Length == 4
+			&& Flight.Top() == FIntPoint(2, 5) && Flight.Landing() == FIntPoint(2, 6));
+	}
+	TestTrue(TEXT("stairs are walkable and are stairs"), Plan->IsWalkable(FIntPoint(2, 3)) && URoomLayout::IsStairs(Plan->GetTile(FIntPoint(2, 3))) && !URoomLayout::IsStairs(Plan->GetTile(FIntPoint(2, 1))));
+	bool bOpened = true;
+	for (int32 Y = 2; Y <= 5; ++Y)
+	{
+		bOpened &= Upper->GetTile(FIntPoint(2, Y)) == ERoomTile::Hole;
+	}
+	TestTrue(TEXT("the floor above the stairs is opened"), bOpened && Upper->IsWalkable(FIntPoint(2, 6)) && Upper->IsWalkable(FIntPoint(2, 1)));
+	TestEqual(TEXT("upstairs has no stairs of its own"), Upper->GetStairs().Num(), 0);
+	TestEqual(TEXT("nothing to warn about"), Plan->GetPlanWarnings().Num(), 0);
+	TestTrue(TEXT("upstairs can be reached"), Plan->IsWholeLevelReachable());
+	TestTrue(TEXT("the cell a tile was drawn in"), Plan->GetCellName(FIntPoint(2, 2)) == TEXT("C3") && Upper->GetCellName(FIntPoint(3, 7)) == TEXT("H8"));
+
+	// Saved and loaded again.
+	const FString Csv = Plan->ToFloorPlanCsv();
+	URoomLayout* Again = URoomLayout::CreateRoomLayout(nullptr, 1, 1);
+	TestTrue(TEXT("the saved sheet has its arrows and loads"), Csv.Contains(TEXT(">,>,>,>")) && Again->FromFloorPlanText(Csv, Error));
+	TestTrue(TEXT("and has the same stairs"), Again->GetStairs().Num() == 1 && Again->GetStairs()[0].Length == 4 && Again->GetNumFloors() == 2 && Again->IsWholeLevelReachable());
+
+	// All four arrows, in a spreadsheet and in plain text.
+	TestTrue(TEXT("the kinds of stairs know their way"), URoomLayout::GetStairsDirection(ERoomTile::StairsPlusX) == FIntPoint(1, 0) && URoomLayout::GetStairsDirection(ERoomTile::StairsMinusX) == FIntPoint(-1, 0)
+		&& URoomLayout::GetStairsDirection(ERoomTile::StairsPlusY) == FIntPoint(0, 1) && URoomLayout::GetStairsDirection(ERoomTile::StairsMinusY) == FIntPoint(0, -1)
+		&& URoomLayout::GetStairsDirection(ERoomTile::Room) == FIntPoint::ZeroValue);
+	TestTrue(TEXT("v and < load"), Again->FromFloorPlanText(TEXT("#,#,#,#,#\n#,.,.,.,#\n#,v,.,<,#\n#,S,.,.,#\n#,#,#,#,#\nFLOOR\n#,#,#,#,#\n#,.,.,.,#\n#,.,.,.,#\n#,.,.,.,#\n#,#,#,#,#\n"), Error));
+	TestTrue(TEXT("down the sheet is -X and left is -Y"), Again->GetStairs().Num() == 2 && Again->GetStairs()[0].Foot == FIntPoint(2, 1) && Again->GetStairs()[0].Direction == FIntPoint(-1, 0)
+		&& Again->GetStairs()[1].Foot == FIntPoint(2, 3) && Again->GetStairs()[1].Direction == FIntPoint(0, -1));
+	TestTrue(TEXT("^ loads from plain text"), Again->FromFloorPlanText(TEXT("#####\n#...#\n#S^.#\n#####\nFLOOR\n#####\n#...#\n#...#\n#####\n"), Error));
+	TestTrue(TEXT("up the sheet is +X"), Again->GetStairs().Num() == 1 && Again->GetStairs()[0].Foot == FIntPoint(1, 2) && Again->GetStairs()[0].Direction == FIntPoint(1, 0)
+		&& Again->GetFloor(1)->GetTile(FIntPoint(1, 2)) == ERoomTile::Hole && Again->ToFloorPlanText().Contains(TEXT("^")));
+	// Two arrows side by side are two flights: wider stairs.
+	TestTrue(TEXT("wide stairs load"), Again->FromFloorPlanText(TEXT("#,#,#,#,#,#\n#,S,>,>,.,#\n#,.,>,>,.,#\n#,#,#,#,#,#\nFLOOR\n#,#,#,#,#,#\n#,.,.,.,.,#\n#,.,.,.,.,#\n#,#,#,#,#,#\n"), Error));
+	TestTrue(TEXT("as two flights of two"), Again->GetStairs().Num() == 2 && Again->GetStairs()[0].Length == 2 && Again->GetStairs()[1].Length == 2 && Again->GetPlanWarnings().Num() == 0);
+
+	// Things that will not work are built anyway, and warned about.
+	TestTrue(TEXT("stairs into a wall load"), Again->FromFloorPlanText(WithStairs.Replace(TEXT("#,.,.,.,.,.,.,.,#\n#,.,.,.,.,.,.,.,#\n#,#,#,#,#,#,#,#,#\n"), TEXT("#,.,.,.,.,.,#,#,#\n#,.,.,.,.,.,.,.,#\n#,#,#,#,#,#,#,#,#\n")), Error));
+	TestTrue(TEXT("with a warning that names the cell"), Again->GetPlanWarnings().Num() == 1 && Again->GetPlanWarnings()[0].Contains(TEXT("step off")) && Again->GetPlanWarnings()[0].Contains(TEXT("C3")));
+	TestFalse(TEXT("and upstairs cannot be reached"), Again->IsWholeLevelReachable());
+	TestTrue(TEXT("stairs with one floor load"), Again->FromFloorPlanText(TEXT("#,#,#,#,#\n#,S,>,.,#\n#,.,.,.,#\n#,#,#,#,#\n"), Error));
+	TestTrue(TEXT("as plain floor, with a warning"), Again->GetStairs().Num() == 0 && Again->GetTile(FIntPoint(2, 2)) == ERoomTile::Room
+		&& Again->GetPlanWarnings().Num() == 1 && Again->GetPlanWarnings()[0].Contains(TEXT("only one floor")) && Again->GetPlanWarnings()[0].Contains(TEXT("C2")));
+	TestTrue(TEXT("stairs on the top floor load"), Again->FromFloorPlanText(WithStairs.Replace(TEXT("#,.,.,.,.,.,.,X,#"), TEXT("#,.,.,.,.,<,.,X,#")), Error));
+	TestTrue(TEXT("with a warning"), Again->GetFloor(1)->GetStairs().Num() == 0 && Again->GetPlanWarnings().Num() == 1 && Again->GetPlanWarnings()[0].Contains(TEXT("top floor")));
+	TestTrue(TEXT("stairs straight out of a wall load"), Again->FromFloorPlanText(TEXT("#,#,#,#,#\n#,>,>,.,#\n#,S,.,.,#\n#,#,#,#,#\nFLOOR\n#,#,#,#,#\n#,.,.,.,#\n#,.,.,.,#\n#,#,#,#,#\n"), Error));
+	TestTrue(TEXT("with a warning about the bottom"), Again->GetPlanWarnings().Num() == 1 && Again->GetPlanWarnings()[0].Contains(TEXT("step on from")));
+
+	// Reaching things: no stairs means no way up, but a hole is a way down.
+	TestTrue(TEXT("two floors with no stairs load"), Again->FromFloorPlanText(TEXT("#,#,#,#\n#,S,.,#\n#,.,.,#\n#,#,#,#\nFLOOR\n#,#,#,#\n#,.,.,#\n#,.,.,#\n#,#,#,#\n"), Error));
+	TestFalse(TEXT("and upstairs cannot be reached"), Again->IsWholeLevelReachable());
+	TestTrue(TEXT("starting upstairs with a hole loads"), Again->FromFloorPlanText(TEXT("#,#,#,#\n#,.,.,#\n#,.,.,#\n#,#,#,#\nFLOOR\n#,#,#,#\n#,S,.,#\n#,.,O,#\n#,#,#,#\n"), Error));
+	TestTrue(TEXT("and downstairs can be reached by dropping"), Again->StartFloor == 1 && Again->IsWholeLevelReachable());
+
+	// ---- Built by a Room Level.
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+	Context.SetCurrentWorld(World);
+	ARoomLevelActor* Rooms = World->SpawnActor<ARoomLevelActor>(FVector(1000.0, 2000.0, 50.0), FRotator::ZeroRotator);
+	const auto FindParts = [Rooms](const TCHAR* Name)
+	{
+		TArray<UInstancedStaticMeshComponent*> Parts;
+		Rooms->GetComponents<UInstancedStaticMeshComponent>(Parts);
+		for (UInstancedStaticMeshComponent* Part : Parts)
+		{
+			if (Part->GetName() == Name)
+			{
+				return Part;
+			}
+		}
+		return (UInstancedStaticMeshComponent*)nullptr;
+	};
+	UInstancedStaticMeshComponent* Steps = Rooms ? FindParts(TEXT("StairInstances")) : nullptr;
+	UInstancedStaticMeshComponent* Blockers = Rooms ? FindParts(TEXT("StairBlockers")) : nullptr;
+	UInstancedStaticMeshComponent* Rails = nullptr;
+	if (Rooms && Steps && Blockers && Rooms->BuildFromFloorPlanText(WithStairs) && (Rails = FindParts(TEXT("RailInstances_Floor2"))) != nullptr)
+	{
+		TestTrue(TEXT("the rails belong to the floor they stand on"), FMath::IsNearlyEqual(Rails->GetRelativeLocation().Z, Rooms->GetFloorHeight(1), 0.01) && Rails->ComponentHasTag(TEXT("hide_above_in_playback")));
+		TestTrue(TEXT("no problem reported"), Rooms->FloorPlanProblem.IsEmpty());
+		const double Rise = Rooms->GetFloorHeight(1);
+		TestEqual(TEXT("sixteen steps of 20 climb 320"), Steps->GetInstanceCount(), 16);
+		TestTrue(TEXT("steps are for looking at; the hidden parts are for walking on"), Steps->GetCollisionEnabled() == ECollisionEnabled::NoCollision
+			&& Blockers->GetCollisionEnabled() != ECollisionEnabled::NoCollision && !Blockers->IsVisible());
+		TestEqual(TEXT("a block under each step but the first, and one slope"), Blockers->GetInstanceCount(), 16);
+
+		// The steps start on the ground floor and end level with the floor above.
+		double Lowest = 1e9;
+		double Highest = -1e9;
+		for (int32 Index = 0; Index < Steps->GetInstanceCount(); ++Index)
+		{
+			FTransform Piece;
+			Steps->GetInstanceTransform(Index, Piece, true);
+			const double Bottom = Piece.GetLocation().Z - Piece.GetScale3D().Z * 50.0 - 50.0;   // A 100 cube, centred, in a level at 50.
+			Lowest = FMath::Min(Lowest, Bottom);
+			Highest = FMath::Max(Highest, Bottom + Piece.GetScale3D().Z * 100.0);
+		}
+		TestTrue(TEXT("from this floor to the next"), FMath::IsNearlyEqual(Lowest, 0.0, 0.1) && FMath::IsNearlyEqual(Highest, Rise, 0.1));
+
+		// The slope is the one tilted piece, climbing towards +Y.
+		int32 NumTilted = 0;
+		FTransform Slope;
+		for (int32 Index = 0; Index < Blockers->GetInstanceCount(); ++Index)
+		{
+			FTransform Piece;
+			Blockers->GetInstanceTransform(Index, Piece, false);
+			if (!Piece.Rotator().IsNearlyZero(0.1))
+			{
+				++NumTilted;
+				Slope = Piece;
+			}
+		}
+		TestEqual(TEXT("one slope"), NumTilted, 1);
+		const FVector Uphill = Slope.GetRotation().GetForwardVector();
+		TestTrue(TEXT("climbing +Y at the stairs' own angle"), FMath::IsNearlyEqual(FMath::RadiansToDegrees(FMath::Atan2(Uphill.Z, Uphill.Y)), FMath::RadiansToDegrees(FMath::Atan2(Rise, 400.0)), 0.1) && FMath::Abs(Uphill.X) < 0.001);
+		// Its top face passes half a step above the foot of the stairs and half a step above the floor upstairs.
+		const FVector Top = Slope.GetLocation() + Slope.GetRotation().GetUpVector() * (Slope.GetScale3D().Z * 50.0);
+		const FVector FootOfStairs = URoomLayout::TileToLocalLocation(FIntPoint(2, 2), 100.f) - FVector(0.0, 50.0, 0.0);
+		const double HeightAtFoot = Top.Z - (Top.Y - FootOfStairs.Y) * Uphill.Z / Uphill.Y;
+		TestTrue(TEXT("and meets the floor at both ends within half a step"), FMath::IsNearlyEqual(HeightAtFoot, 10.0, 0.5) && FMath::IsNearlyEqual(Top.X, FootOfStairs.X, 0.1));
+
+		TestEqual(TEXT("rails along both sides and across the low end"), Rails->GetInstanceCount(), 9);
+		Rooms->bStairRails = false;
+		Rooms->OnConstruction(Rooms->GetActorTransform());
+		TestEqual(TEXT("no rails if not wanted"), Rails->GetInstanceCount(), 0);
+		TestEqual(TEXT("rebuilding does not double the steps"), Steps->GetInstanceCount(), 16);
+
+		// Three arrows are too steep to walk up: built, and reported.
+		TestTrue(TEXT("short stairs build"), Rooms->BuildFromFloorPlanText(WithStairs.Replace(TEXT("#,.,>,>,>,>,.,.,#"), TEXT("#,.,>,>,>,.,.,.,#"))));
+		TestTrue(TEXT("and are reported as too steep"), Rooms->FloorPlanProblem.Contains(TEXT("too steep")) && Rooms->FloorPlanProblem.Contains(TEXT("at least 4")) && Rooms->FloorPlanProblem.Contains(TEXT("C3")));
+		TestEqual(TEXT("but still built"), Steps->GetInstanceCount(), 16);
+		// A plan with no stairs clears them away.
+		TestTrue(TEXT("a plan with no stairs builds"), Rooms->BuildFromFloorPlanText(TEXT("#,#,#,#\n#,S,.,#\n#,.,.,#\n#,#,#,#\n")));
+		TestTrue(TEXT("and has none"), Steps->GetInstanceCount() == 0 && Blockers->GetInstanceCount() == 0 && Rails->GetInstanceCount() == 0 && Rooms->FloorPlanProblem.IsEmpty());
+		for (const UInstancedStaticMeshComponent* Parts : Rooms->GetUpperFloorParts())
+		{
+			TestTrue(TEXT("nothing is left upstairs"), Parts && Parts->GetInstanceCount() == 0);
+		}
+	}
+	else
+	{
+		AddError(TEXT("the Room Level did not build the plan with stairs"));
 	}
 
 	GEngine->DestroyWorldContext(World);

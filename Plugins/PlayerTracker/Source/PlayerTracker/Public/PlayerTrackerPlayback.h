@@ -136,6 +136,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
 	FName HideTag = TEXT("hide_in_playback");
 
+	/**
+	 * In the Follow and Top Down views, a component with this tag is hidden while it is higher than the ghost, and
+	 * shown once the ghost is level with it or above. Give the tag to the parts of an upper floor, placed at that
+	 * floor's height, so the floors over the ghost's head do not block the view. The Maze Generator plugin's Room
+	 * Level does this for its upper floors.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
+	FName HideAboveTag = TEXT("hide_above_in_playback");
+
 	/** The window to show. Make a Widget Blueprint child of Player Tracker Widget to restyle it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Playback|Look")
 	TSubclassOf<UPlayerTrackerWidget> WidgetClass;
@@ -248,6 +257,13 @@ private:
 	TArray<FPlayerTrackEvent> Events;
 
 	void HideTagged();
+	/** Hide what is tagged Hide Above Tag and higher than the ghost; show the rest of it. */
+	void UpdateHiddenAbove();
+	/** Components this has hidden for being above the ghost. */
+	TArray<TWeakObjectPtr<USceneComponent>> HiddenAbove;
+	/** Components tagged Hide Above Tag, looked for now and then. */
+	TArray<TWeakObjectPtr<USceneComponent>> AboveCandidates;
+	double NextAboveSearchTime = 0.0;
 	void ShowHidden();
 	TArray<TWeakObjectPtr<AActor>> HiddenActors;
 	TArray<TWeakObjectPtr<USceneComponent>> HiddenComponents;

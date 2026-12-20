@@ -49,6 +49,37 @@ namespace
 	const float RoofThickness = 20.f;
 	const int32 CorridorLightSpacing = 6;
 	const int32 MaxRoofLights = 200;
+
+	/**
+	 * Doorways, windows and spawn points are numbered through the whole level: the ground floor's first,
+	 * then the next floor's, and so on. This finds one by its number, and says which floor it is on.
+	 */
+	template <typename ItemType>
+	const ItemType* FindOnFloors(const URoomLayout* Layout, int32 Index, const TArray<ItemType>& (URoomLayout::*Getter)() const, int32& OutFloor)
+	{
+		for (int32 Floor = 0; Layout && Index >= 0 && Floor < Layout->GetNumFloors(); ++Floor)
+		{
+			const TArray<ItemType>& Items = (Layout->GetFloor(Floor)->*Getter)();
+			if (Index < Items.Num())
+			{
+				OutFloor = Floor;
+				return &Items[Index];
+			}
+			Index -= Items.Num();
+		}
+		return nullptr;
+	}
+
+	template <typename ItemType>
+	TArray<ItemType> AllOnFloors(const URoomLayout* Layout, const TArray<ItemType>& (URoomLayout::*Getter)() const)
+	{
+		TArray<ItemType> All;
+		for (int32 Floor = 0; Layout && Floor < Layout->GetNumFloors(); ++Floor)
+		{
+			All.Append((Layout->GetFloor(Floor)->*Getter)());
+		}
+		return All;
+	}
 }
 
 ARoomLevelActor::ARoomLevelActor()
@@ -79,6 +110,17 @@ ARoomLevelActor::ARoomLevelActor()
 	WindowBlockers->SetupAttachment(SceneRoot);
 	WindowBlockers->SetVisibility(false);
 	WindowBlockers->SetCastShadow(false);
+
+	// Stairs: steps to look at, and a hidden smooth slope to walk on.
+	StairInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("StairInstances"));
+	StairInstances->SetupAttachment(SceneRoot);
+	StairInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	StairBlockers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("StairBlockers"));
+	StairBlockers->SetupAttachment(SceneRoot);
+	StairBlockers->SetVisibility(false);
+	StairBlockers->SetCastShadow(false);
+	RailInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RailInstances"));
+	RailInstances->SetupAttachment(SceneRoot);
 
 	// Where pickups and enemies will appear. Shown in the editor only.
 	PickupMarkers = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("PickupMarkers"));
@@ -233,9 +275,33 @@ void ARoomLevelActor::BuildLayoutData()
 		}
 		else if (Layout->FromFloorPlanText(Source, Error))
 		{
-			if (!Layout->IsFullyConnected())
+			// Things that will not work as drawn. The level is still built, so they can be seen.
+			TArray<FString> Problems = Layout->GetPlanWarnings();
+			const float Rise = GetFloorHeight(1);
+			const int32 Shortest = FMath::CeilToInt32(Rise / (FMath::Tan(FMath::DegreesToRadians(SteepestStairs)) * FMath::Max(TileSize, 1.f)));
+			for (int32 Floor = 0; Floor + 1 < Layout->GetNumFloors(); ++Floor)
 			{
-				FloorPlanProblem = TEXT("Part of the floor plan cannot be reached from the rest. Look for a missing doorway (D).");
+				for (const FRoomStairs& Flight : Layout->GetFloor(Floor)->GetStairs())
+				{
+					if (Flight.Length < Shortest)
+					{
+						const FString Cell = Layout->GetFloor(Floor)->GetCellName(Flight.Foot);
+						Problems.Add(FString::Printf(TEXT("The stairs on floor %d%s are too steep to walk up: they are %d long and need at least %d arrows in a row."),
+							Floor + 1, Cell.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" starting at cell %s"), *Cell), Flight.Length, Shortest));
+						break;   // One per floor is enough to make the point.
+					}
+				}
+			}
+			if (Layout->GetNumFloors() > 1 ? !Layout->IsWholeLevelReachable() : !Layout->IsFullyConnected())
+			{
+				Problems.Add(Layout->GetNumFloors() > 1
+					? TEXT("Part of the level cannot be reached from the start. Look for a missing doorway (D) or missing stairs.")
+					: TEXT("Part of the floor plan cannot be reached from the rest. Look for a missing doorway (D)."));
+			}
+			FloorPlanProblem = FString::Join(Problems, TEXT(" "));
+			if (!FloorPlanProblem.IsEmpty())
+			{
+				UE_LOG(LogMaze, Warning, TEXT("%s: %s"), *GetName(), *FloorPlanProblem);
 			}
 			return;
 		}
@@ -595,14 +661,68 @@ void ARoomLevelActor::RemoveLights()
 
 void ARoomLevelActor::ClearVisuals_Implementation()
 {
-	for (UInstancedStaticMeshComponent* Instances : { WallInstances.Get(), FloorInstances.Get(), RoofInstances.Get(), WindowBlockers.Get(), PickupMarkers.Get(), EnemyMarkers.Get(), TeleportMarkers.Get() })
+	for (UInstancedStaticMeshComponent* Instances : { WallInstances.Get(), FloorInstances.Get(), RoofInstances.Get(), WindowBlockers.Get(), StairInstances.Get(), StairBlockers.Get(), RailInstances.Get(), PickupMarkers.Get(), EnemyMarkers.Get(), TeleportMarkers.Get() })
 	{
 		if (Instances)
 		{
 			Instances->ClearInstances();
 		}
 	}
+	for (UInstancedStaticMeshComponent* Parts : UpperFloorParts)
+	{
+		if (IsValid(Parts))
+		{
+			Parts->ClearInstances();   // Kept, empty, for the next build.
+		}
+	}
 	RemoveLights();
+}
+
+UInstancedStaticMeshComponent* ARoomLevelActor::GetFloorParts(UInstancedStaticMeshComponent* GroundFloorParts, int32 Floor)
+{
+	if (!GroundFloorParts || Floor <= 0)
+	{
+		return GroundFloorParts;
+	}
+	const FName Name(*FString::Printf(TEXT("%s_Floor%d"), *GroundFloorParts->GetName(), Floor + 1));
+	UInstancedStaticMeshComponent* Parts = nullptr;
+	for (UInstancedStaticMeshComponent* Existing : UpperFloorParts)
+	{
+		if (IsValid(Existing) && Existing->GetFName() == Name)
+		{
+			Parts = Existing;
+			break;
+		}
+	}
+	if (!Parts)
+	{
+		Parts = FindObjectFast<UInstancedStaticMeshComponent>(this, Name);
+		if (IsValid(Parts))
+		{
+			UpperFloorParts.Add(Parts);
+		}
+		else
+		{
+			Parts = nullptr;
+		}
+	}
+	if (!Parts)
+	{
+		// Not saved with the level: made again whenever the level is built, like the lights.
+		Parts = NewObject<UInstancedStaticMeshComponent>(this, Name, RF_Transient);
+		Parts->SetMobility(GroundFloorParts->Mobility);
+		Parts->SetCollisionProfileName(GroundFloorParts->GetCollisionProfileName());
+		Parts->SetCollisionEnabled(GroundFloorParts->GetCollisionEnabled());
+		Parts->SetCastShadow(GroundFloorParts->CastShadow);
+		Parts->SetCanEverAffectNavigation(GroundFloorParts->CanEverAffectNavigation());
+		// Hidden by the Player Tracker plugin while the ghost it is following is below this floor.
+		Parts->ComponentTags.Add(TEXT("hide_above_in_playback"));
+		Parts->SetupAttachment(SceneRoot);
+		Parts->RegisterComponent();
+		UpperFloorParts.Add(Parts);
+	}
+	Parts->SetRelativeLocation(FVector(0.0, 0.0, GetFloorHeight(Floor)));
+	return Parts;
 }
 
 float ARoomLevelActor::GetWallThickness() const
@@ -615,179 +735,294 @@ bool ARoomLevelActor::HasThinWalls() const
 	return GetWallThickness() < TileSize - 0.01f;
 }
 
-void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* LayoutToShow)
+void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* WholeLayout)
 {
-	if (!LayoutToShow || !WallInstances || !FloorInstances || !RoofInstances)
+	if (!WholeLayout || !WallInstances || !FloorInstances || !RoofInstances)
 	{
 		return;
 	}
 
-	// Neighbouring tiles are joined into long boxes, so a whole level is only a few hundred pieces.
-	const auto BoxTransform = [this](const UStaticMesh* Mesh, const FRoomRect& Rect, float Bottom, float BoxHeight)
+	// One floor at a time, each standing on the walls of the one below.
+	for (int32 Floor = 0; Floor < WholeLayout->GetNumFloors(); ++Floor)
 	{
-		const FVector Centre = URoomLayout::RectToLocalLocation(Rect, TileSize) + FVector(0.0, 0.0, Bottom);
-		return UMazeLibrary::FitMeshToBox(Mesh, FVector(Rect.Size.X * TileSize, Rect.Size.Y * TileSize, BoxHeight), Centre, FRotator::ZeroRotator);
-	};
+		const URoomLayout* LayoutToShow = WholeLayout->GetFloor(Floor);
+		const float Base = GetFloorHeight(Floor);
+		const bool bTopFloor = Floor == WholeLayout->GetNumFloors() - 1;
+		// Each upper floor has its own walls, slab, steps and rails, in components raised to its height, so the pieces
+		// in them are placed as if on the ground. Everything else is shared, and placed at the floor's real height.
+		UInstancedStaticMeshComponent* Walls = GetFloorParts(WallInstances, Floor);
+		UInstancedStaticMeshComponent* Floors = GetFloorParts(FloorInstances, Floor);
+		const auto Raise = [Base](TArray<FTransform>& Pieces)
+		{
+			for (FTransform& Piece : Pieces)
+			{
+				Piece.AddToTranslation(FVector(0.0, 0.0, Base));
+			}
+		};
 
-	// The piece of wall that fills part of a doorway or window, from Bottom upwards.
-	const bool bThinWalls = HasThinWalls();
-	const float Thickness = GetWallThickness();
-	const auto OpeningTransform = [this, Thickness](const UStaticMesh* Mesh, const FRoomDoorway& Opening, float Bottom, float BoxHeight)
+		// Neighbouring tiles are joined into long boxes, so a whole level is only a few hundred pieces.
+		const auto BoxTransform = [this](const UStaticMesh* Mesh, const FRoomRect& Rect, float Bottom, float BoxHeight)
+		{
+			const FVector Centre = URoomLayout::RectToLocalLocation(Rect, TileSize) + FVector(0.0, 0.0, Bottom);
+			return UMazeLibrary::FitMeshToBox(Mesh, FVector(Rect.Size.X * TileSize, Rect.Size.Y * TileSize, BoxHeight), Centre, FRotator::ZeroRotator);
+		};
+
+		// The piece of wall that fills part of a doorway or window, from Bottom upwards.
+		const bool bThinWalls = HasThinWalls();
+		const float Thickness = GetWallThickness();
+		const auto OpeningTransform = [this, Thickness](const UStaticMesh* Mesh, const FRoomDoorway& Opening, float Bottom, float BoxHeight)
+		{
+			const FVector Centre = URoomLayout::DoorwayToLocalLocation(Opening, TileSize) + FVector(0.0, 0.0, Bottom);
+			const FVector Size = URoomLayout::GetOpeningLocalSize(Opening, TileSize, Thickness) + FVector(0.0, 0.0, BoxHeight);
+			return UMazeLibrary::FitMeshToBox(Mesh, Size, Centre, FRotator::ZeroRotator);
+		};
+
+		Walls->SetStaticMesh(WallMesh);
+		Walls->SetMaterial(0, WallMaterial);
+		if (WallMesh)
+		{
+			TArray<FTransform> Transforms;
+			if (bThinWalls)
+			{
+				for (const FBox2D& Box : LayoutToShow->GetThinWallBoxes(Thickness / TileSize))
+				{
+					const FVector2D Middle = Box.GetCenter() * TileSize;
+					const FVector2D Size = Box.GetSize() * TileSize;
+					Transforms.Add(UMazeLibrary::FitMeshToBox(WallMesh, FVector(Size.X, Size.Y, WallHeight), FVector(Middle.X, Middle.Y, 0.0), FRotator::ZeroRotator));
+				}
+			}
+			else
+			{
+				for (const FRoomRect& Rect : LayoutToShow->GetWallRects())
+				{
+					Transforms.Add(BoxTransform(WallMesh, Rect, 0.f, WallHeight));
+				}
+			}
+
+			// The wall carries on above each doorway.
+			if (DoorHeight > 0.f && DoorHeight < WallHeight)
+			{
+				for (const FRoomDoorway& Doorway : LayoutToShow->GetDoorways())
+				{
+					Transforms.Add(OpeningTransform(WallMesh, Doorway, DoorHeight, WallHeight - DoorHeight));
+				}
+			}
+
+			// Windows: wall below the opening and wall above it.
+			const float OpeningBottom = FMath::Clamp(WindowBottom, 0.f, WallHeight);
+			const float OpeningTop = FMath::Clamp(WindowTop, OpeningBottom, WallHeight);
+			TArray<FTransform> Blockers;
+			for (const FRoomDoorway& Window : LayoutToShow->GetWindows())
+			{
+				if (OpeningBottom > 0.f)
+				{
+					Transforms.Add(OpeningTransform(WallMesh, Window, 0.f, OpeningBottom));
+				}
+				if (OpeningTop < WallHeight)
+				{
+					Transforms.Add(OpeningTransform(WallMesh, Window, OpeningTop, WallHeight - OpeningTop));
+				}
+				if (OpeningTop > OpeningBottom)
+				{
+					Blockers.Add(OpeningTransform(WallMesh, Window, OpeningBottom, OpeningTop - OpeningBottom));
+				}
+			}
+			Walls->AddInstances(Transforms, false);
+
+			if (WindowBlockers)
+			{
+				WindowBlockers->SetStaticMesh(WallMesh);
+				if (bBlockWindows)
+				{
+					Raise(Blockers);
+					WindowBlockers->AddInstances(Blockers, false);
+				}
+			}
+		}
+
+		// Markers for where pickups and enemies will appear when the game starts.
+		if (PickupMarkers && EnemyMarkers && TeleportMarkers)
+		{
+			const auto Colour = [this](UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
+			{
+				if (MarkerMaterial)
+				{
+					UMaterialInstanceDynamic* Dynamic = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+					if (!Dynamic || Dynamic->Parent != MarkerMaterial)
+					{
+						Dynamic = UMaterialInstanceDynamic::Create(MarkerMaterial, Component);
+						Component->SetMaterial(0, Dynamic);
+					}
+					Dynamic->SetVectorParameterValue(TEXT("Color"), Color);
+				}
+			};
+			Colour(PickupMarkers, FLinearColor(1.f, 0.8f, 0.05f));
+			Colour(EnemyMarkers, FLinearColor(0.9f, 0.35f, 0.05f));   // Orange, as in the spreadsheet; red is the goal.
+			Colour(TeleportMarkers, FLinearColor(0.05f, 0.6f, 1.f));
+
+			const float Across = FMath::Min(TileSize * 0.6f, 60.f);
+			for (const FRoomSpawnPoint& Point : LayoutToShow->GetSpawnPoints())
+			{
+				const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
+				if (Point.Kind == ERoomSpawnKind::Teleport)
+				{
+					const float Wide = FMath::Min(TileSize * 0.8f, 80.f);
+					TeleportMarkers->AddInstance(UMazeLibrary::FitMeshToBox(TeleportMarkers->GetStaticMesh(), FVector(Wide, Wide, 8.f),
+						URoomLayout::TileToLocalLocation(Point.Tile, TileSize) + FVector(0.0, 0.0, Base), FRotator::ZeroRotator));
+					continue;
+				}
+				UInstancedStaticMeshComponent* Component = bPickup ? PickupMarkers.Get() : EnemyMarkers.Get();
+				Component->AddInstance(UMazeLibrary::FitMeshToBox(Component->GetStaticMesh(), FVector(Across, Across, bPickup ? 15.f : 180.f),
+					URoomLayout::TileToLocalLocation(Point.Tile, TileSize) + FVector(0.0, 0.0, Base), FRotator::ZeroRotator));
+			}
+		}
+
+		// Stairs up to the next floor. Each flight is one tile wide; flights side by side make wider stairs.
+		if (StairInstances && StairBlockers && RailInstances && !bTopFloor && LayoutToShow->GetStairs().Num() > 0)
+		{
+			UInstancedStaticMeshComponent* StepParts = GetFloorParts(StairInstances, Floor);
+			UInstancedStaticMeshComponent* RailParts = GetFloorParts(RailInstances, Floor + 1);   // Rails stand on the floor above.
+			StepParts->SetStaticMesh(FloorMesh);
+			StepParts->SetMaterial(0, FloorMaterial);
+			StairBlockers->SetStaticMesh(FloorMesh);
+			RailParts->SetStaticMesh(WallMesh);
+			RailParts->SetMaterial(0, WallMaterial);
+			const URoomLayout* Above = WholeLayout->GetFloor(Floor + 1);
+			const float Rise = GetFloorHeight(Floor + 1) - Base;
+			TArray<FTransform> Steps;
+			TArray<FTransform> Blockers;
+			TArray<FTransform> Rails;
+			for (const FRoomStairs& Flight : LayoutToShow->GetStairs())
+			{
+				MakeStairPieces(Flight, TileSize, Rise, StepHeight, FloorMesh, Steps, Blockers);
+				if (bStairRails)
+				{
+					MakeStairRails(Flight, Above, TileSize, StairRailHeight, WallMesh, Rails);
+				}
+			}
+			StepParts->AddInstances(Steps, false);
+			Raise(Blockers);
+			StairBlockers->AddInstances(Blockers, false);
+			RailParts->AddInstances(Rails, false);
+		}
+
+		Floors->SetStaticMesh(FloorMesh);
+		Floors->SetMaterial(0, FloorMaterial);
+		RoofInstances->SetStaticMesh(FloorMesh);
+		RoofInstances->SetMaterial(0, RoofMaterial ? RoofMaterial.Get() : FloorMaterial.Get());
+		if (FloorMesh)
+		{
+			TArray<FTransform> Transforms;
+			// Thin walls leave room beside them, so the floor carries on under the wall tiles.
+			for (const FRoomRect& Rect : bThinWalls ? LayoutToShow->GetSlabRects() : LayoutToShow->GetFloorRects())
+			{
+				Transforms.Add(BoxTransform(FloorMesh, Rect, -UMazeLibrary::FloorThickness, UMazeLibrary::FloorThickness));
+			}
+			Floors->AddInstances(Transforms, false);
+
+			if (bRoof)
+			{
+				Transforms.Reset();
+				// The floor above is this floor's roof. Only what it leaves uncovered needs a roof of its own.
+				for (const FRoomRect& Rect : bTopFloor ? LayoutToShow->GetRoofRects() : LayoutToShow->GetOpenRoofRects(WholeLayout->GetFloor(Floor + 1)))
+				{
+					Transforms.Add(BoxTransform(FloorMesh, Rect, WallHeight, RoofThickness));
+				}
+				Raise(Transforms);
+				RoofInstances->AddInstances(Transforms, false);
+			}
+		}
+
+		if ((bRoof || !bTopFloor) && bLightsUnderRoof && LightBrightness > 0.f)   // Under a floor is as dark as under a roof.
+		{
+			const TArray<FIntPoint> LightTiles = LayoutToShow->GetLightTiles(CorridorLightSpacing);
+			const TArray<FRoomArea>& Rooms = LayoutToShow->GetRooms();
+			for (int32 Index = 0; Index < LightTiles.Num() && Index < MaxRoofLights; ++Index)
+			{
+				// The first lights are one per room; the rest are along the corridors.
+				float Reach = CorridorLightSpacing * TileSize * 1.5f;
+				if (Rooms.IsValidIndex(Index))
+				{
+					Reach = FMath::Clamp(FMath::Max(Rooms[Index].Size.X, Rooms[Index].Size.Y) * TileSize, 400.f, 3000.f);
+				}
+
+				// Not saved with the level: they are made again whenever the level is built.
+				UPointLightComponent* Light = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+				Light->SetMobility(EComponentMobility::Movable);
+				Light->IntensityUnits = ELightUnits::Candelas;
+				Light->Intensity = LightBrightness;
+				Light->LightColor = LightColor.ToFColor(true);
+				Light->AttenuationRadius = Reach;
+				Light->CastShadows = false;   // Cheap enough to have one in every room.
+				Light->SetupAttachment(SceneRoot);
+				Light->SetRelativeLocation(URoomLayout::TileToLocalLocation(LightTiles[Index], TileSize) + FVector(0.0, 0.0, Base + FMath::Max(WallHeight - 40.f, WallHeight * 0.5f)));
+				Light->RegisterComponent();
+				RoofLights.Add(Light);
+			}
+		}
+	}
+}
+
+void ARoomLevelActor::MakeStairPieces(const FRoomStairs& Flight, float TileSize, float Rise, float StepHeight, const UStaticMesh* Mesh, TArray<FTransform>& OutSteps, TArray<FTransform>& OutBlockers)
+{
+	const FVector Uphill(Flight.Direction.X, Flight.Direction.Y, 0.0);
+	const FVector Across(-Uphill.Y, Uphill.X, 0.0);
+	const float Run = Flight.Length * TileSize;
+	// The middle of the bottom edge of the flight.
+	const FVector Foot = URoomLayout::TileToLocalLocation(Flight.Foot, TileSize) - Uphill * (TileSize * 0.5);
+	// A box in the flight's own space: so far along, so far up, the full width.
+	const auto FlightBox = [&](float AlongFrom, float AlongTo, float Bottom, float Top)
 	{
-		const FVector Centre = URoomLayout::DoorwayToLocalLocation(Opening, TileSize) + FVector(0.0, 0.0, Bottom);
-		const FVector Size = URoomLayout::GetOpeningLocalSize(Opening, TileSize, Thickness) + FVector(0.0, 0.0, BoxHeight);
+		const FVector Centre = Foot + Uphill * ((AlongFrom + AlongTo) * 0.5) + FVector(0.0, 0.0, Bottom);
+		const FVector Size = (Uphill * (AlongTo - AlongFrom) + Across * TileSize).GetAbs() + FVector(0.0, 0.0, Top - Bottom);
 		return UMazeLibrary::FitMeshToBox(Mesh, Size, Centre, FRotator::ZeroRotator);
 	};
 
-	WallInstances->SetStaticMesh(WallMesh);
-	WallInstances->SetMaterial(0, WallMaterial);
-	if (WallMesh)
+	// Steps to look at: each one a block from its front edge to the back of the flight, so the stairs are solid underneath.
+	const int32 NumSteps = FMath::Clamp(FMath::RoundToInt32(Rise / FMath::Max(StepHeight, 5.f)), 2, 200);
+	const float Tread = Run / NumSteps;
+	const float Riser = Rise / NumSteps;
+	for (int32 Step = 0; Step < NumSteps; ++Step)
 	{
-		TArray<FTransform> Transforms;
-		if (bThinWalls)
+		OutSteps.Add(FlightBox(Step * Tread, Run, Step * Riser, (Step + 1) * Riser));
+		// The same blocks one step lower are solid: nothing can walk in under the slope from the side.
+		if (Step > 0)
 		{
-			for (const FBox2D& Box : LayoutToShow->GetThinWallBoxes(Thickness / TileSize))
-			{
-				const FVector2D Middle = Box.GetCenter() * TileSize;
-				const FVector2D Size = Box.GetSize() * TileSize;
-				Transforms.Add(UMazeLibrary::FitMeshToBox(WallMesh, FVector(Size.X, Size.Y, WallHeight), FVector(Middle.X, Middle.Y, 0.0), FRotator::ZeroRotator));
-			}
-		}
-		else
-		{
-			for (const FRoomRect& Rect : LayoutToShow->GetWallRects())
-			{
-				Transforms.Add(BoxTransform(WallMesh, Rect, 0.f, WallHeight));
-			}
-		}
-
-		// The wall carries on above each doorway.
-		if (DoorHeight > 0.f && DoorHeight < WallHeight)
-		{
-			for (const FRoomDoorway& Doorway : LayoutToShow->GetDoorways())
-			{
-				Transforms.Add(OpeningTransform(WallMesh, Doorway, DoorHeight, WallHeight - DoorHeight));
-			}
-		}
-
-		// Windows: wall below the opening and wall above it.
-		const float OpeningBottom = FMath::Clamp(WindowBottom, 0.f, WallHeight);
-		const float OpeningTop = FMath::Clamp(WindowTop, OpeningBottom, WallHeight);
-		TArray<FTransform> Blockers;
-		for (const FRoomDoorway& Window : LayoutToShow->GetWindows())
-		{
-			if (OpeningBottom > 0.f)
-			{
-				Transforms.Add(OpeningTransform(WallMesh, Window, 0.f, OpeningBottom));
-			}
-			if (OpeningTop < WallHeight)
-			{
-				Transforms.Add(OpeningTransform(WallMesh, Window, OpeningTop, WallHeight - OpeningTop));
-			}
-			if (OpeningTop > OpeningBottom)
-			{
-				Blockers.Add(OpeningTransform(WallMesh, Window, OpeningBottom, OpeningTop - OpeningBottom));
-			}
-		}
-		WallInstances->AddInstances(Transforms, false);
-
-		if (WindowBlockers)
-		{
-			WindowBlockers->SetStaticMesh(WallMesh);
-			if (bBlockWindows)
-			{
-				WindowBlockers->AddInstances(Blockers, false);
-			}
+			OutBlockers.Add(FlightBox(Step * Tread, Run, (Step - 1) * Riser, Step * Riser));
 		}
 	}
 
-	// Markers for where pickups and enemies will appear when the game starts.
-	if (PickupMarkers && EnemyMarkers && TeleportMarkers)
-	{
-		const auto Colour = [this](UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
-		{
-			if (MarkerMaterial)
-			{
-				UMaterialInstanceDynamic* Dynamic = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
-				if (!Dynamic || Dynamic->Parent != MarkerMaterial)
-				{
-					Dynamic = UMaterialInstanceDynamic::Create(MarkerMaterial, Component);
-					Component->SetMaterial(0, Dynamic);
-				}
-				Dynamic->SetVectorParameterValue(TEXT("Color"), Color);
-			}
-		};
-		Colour(PickupMarkers, FLinearColor(1.f, 0.8f, 0.05f));
-		Colour(EnemyMarkers, FLinearColor(0.9f, 0.35f, 0.05f));   // Orange, as in the spreadsheet; red is the goal.
-		Colour(TeleportMarkers, FLinearColor(0.05f, 0.6f, 1.f));
+	// The slope to walk on: a tilted slab through the middle of the steps' edges, so feet neither float nor sink far.
+	const float Angle = FMath::Atan2(Rise, Run);
+	const float SlabLength = FMath::Sqrt(Run * Run + Rise * Rise);
+	const float SlabThickness = FMath::Min(Riser, 20.f);
+	const FVector SurfaceMiddle = Foot + Uphill * (Run * 0.5) + FVector(0.0, 0.0, Rise * 0.5 + Riser * 0.5);
+	const FVector SlabNormal = -Uphill * FMath::Sin(Angle) + FVector(0.0, 0.0, FMath::Cos(Angle));
+	const FRotator SlabRotation(FMath::RadiansToDegrees(Angle), FMath::RadiansToDegrees(FMath::Atan2(Uphill.Y, Uphill.X)), 0.f);
+	OutBlockers.Add(UMazeLibrary::FitMeshToBox(Mesh, FVector(SlabLength, TileSize, SlabThickness), SurfaceMiddle - SlabNormal * SlabThickness, SlabRotation));
+}
 
-		const float Across = FMath::Min(TileSize * 0.6f, 60.f);
-		for (const FRoomSpawnPoint& Point : LayoutToShow->GetSpawnPoints())
-		{
-			const bool bPickup = Point.Kind == ERoomSpawnKind::Pickup;
-			if (Point.Kind == ERoomSpawnKind::Teleport)
-			{
-				const float Wide = FMath::Min(TileSize * 0.8f, 80.f);
-				TeleportMarkers->AddInstance(UMazeLibrary::FitMeshToBox(TeleportMarkers->GetStaticMesh(), FVector(Wide, Wide, 8.f),
-					URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator));
-				continue;
-			}
-			UInstancedStaticMeshComponent* Component = bPickup ? PickupMarkers.Get() : EnemyMarkers.Get();
-			Component->AddInstance(UMazeLibrary::FitMeshToBox(Component->GetStaticMesh(), FVector(Across, Across, bPickup ? 15.f : 180.f),
-				URoomLayout::TileToLocalLocation(Point.Tile, TileSize), FRotator::ZeroRotator));
-		}
+void ARoomLevelActor::MakeStairRails(const FRoomStairs& Flight, const URoomLayout* Above, float TileSize, float RailHeight, const UStaticMesh* Mesh, TArray<FTransform>& OutRails)
+{
+	if (!Above)
+	{
+		return;
 	}
-
-	FloorInstances->SetStaticMesh(FloorMesh);
-	FloorInstances->SetMaterial(0, FloorMaterial);
-	RoofInstances->SetStaticMesh(FloorMesh);
-	RoofInstances->SetMaterial(0, RoofMaterial ? RoofMaterial.Get() : FloorMaterial.Get());
-	if (FloorMesh)
+	// Wherever floor meets the opening. Not across the top, where you step off.
+	const float RailThickness = FMath::Min(8.f, TileSize * 0.25f);
+	const FIntPoint Sides[3] = { FIntPoint(-Flight.Direction.Y, Flight.Direction.X), FIntPoint(Flight.Direction.Y, -Flight.Direction.X), FIntPoint(-Flight.Direction.X, -Flight.Direction.Y) };
+	for (int32 Along = 0; Along < Flight.Length; ++Along)
 	{
-		TArray<FTransform> Transforms;
-		// Thin walls leave room beside them, so the floor carries on under the wall tiles.
-		for (const FRoomRect& Rect : bThinWalls ? LayoutToShow->GetRoofRects() : LayoutToShow->GetFloorRects())
+		const FIntPoint Tile = Flight.Foot + Flight.Direction * Along;
+		const FVector Middle = URoomLayout::TileToLocalLocation(Tile, TileSize);
+		for (const FIntPoint& Side : Sides)
 		{
-			Transforms.Add(BoxTransform(FloorMesh, Rect, -UMazeLibrary::FloorThickness, UMazeLibrary::FloorThickness));
-		}
-		FloorInstances->AddInstances(Transforms, false);
-
-		if (bRoof)
-		{
-			Transforms.Reset();
-			for (const FRoomRect& Rect : LayoutToShow->GetRoofRects())
+			if (Above->IsWalkable(Tile + Side))
 			{
-				Transforms.Add(BoxTransform(FloorMesh, Rect, WallHeight, RoofThickness));
+				const FVector Out(Side.X, Side.Y, 0.0);
+				const FVector Size = (Out * RailThickness + FVector(-Out.Y, Out.X, 0.0) * TileSize).GetAbs() + FVector(0.0, 0.0, RailHeight);
+				OutRails.Add(UMazeLibrary::FitMeshToBox(Mesh, Size, Middle + Out * (TileSize * 0.5), FRotator::ZeroRotator));
 			}
-			RoofInstances->AddInstances(Transforms, false);
-		}
-	}
-
-	if (bRoof && bLightsUnderRoof && LightBrightness > 0.f)
-	{
-		const TArray<FIntPoint> LightTiles = LayoutToShow->GetLightTiles(CorridorLightSpacing);
-		const TArray<FRoomArea>& Rooms = LayoutToShow->GetRooms();
-		for (int32 Index = 0; Index < LightTiles.Num() && Index < MaxRoofLights; ++Index)
-		{
-			// The first lights are one per room; the rest are along the corridors.
-			float Reach = CorridorLightSpacing * TileSize * 1.5f;
-			if (Rooms.IsValidIndex(Index))
-			{
-				Reach = FMath::Clamp(FMath::Max(Rooms[Index].Size.X, Rooms[Index].Size.Y) * TileSize, 400.f, 3000.f);
-			}
-
-			// Not saved with the level: they are made again whenever the level is built.
-			UPointLightComponent* Light = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
-			Light->SetMobility(EComponentMobility::Movable);
-			Light->IntensityUnits = ELightUnits::Candelas;
-			Light->Intensity = LightBrightness;
-			Light->LightColor = LightColor.ToFColor(true);
-			Light->AttenuationRadius = Reach;
-			Light->CastShadows = false;   // Cheap enough to have one in every room.
-			Light->SetupAttachment(SceneRoot);
-			Light->SetRelativeLocation(URoomLayout::TileToLocalLocation(LightTiles[Index], TileSize) + FVector(0.0, 0.0, FMath::Max(WallHeight - 40.f, WallHeight * 0.5f)));
-			Light->RegisterComponent();
-			RoofLights.Add(Light);
 		}
 	}
 }
@@ -800,7 +1035,9 @@ void ARoomLevelActor::SetShowStartAndEndMarkers(bool bShow)
 
 void ARoomLevelActor::UpdateMarkers()
 {
-	const bool bVisible = bShowStartAndEndMarkers && Layout != nullptr && Layout->IsWalkable(Layout->StartTile);
+	const bool bVisible = bShowStartAndEndMarkers && Layout != nullptr && Layout->HasStart();
+	const FVector StartUp(0.0, 0.0, Layout ? GetFloorHeight(Layout->StartFloor) : 0.f);
+	const FVector EndUp(0.0, 0.0, Layout ? GetFloorHeight(Layout->EndFloor) : 0.f);
 	const FIntPoint Start = Layout ? Layout->StartTile : FIntPoint::ZeroValue;
 	const FIntPoint End = Layout ? Layout->EndTile : FIntPoint::ZeroValue;
 	const float PadRadius = FMath::Clamp(TileSize * 0.9f, 1.f, 120.f);
@@ -808,31 +1045,63 @@ void ARoomLevelActor::UpdateMarkers()
 	const float BeaconHeight = bRoof ? FMath::Min(MarkerBeaconHeight, WallHeight) : MarkerBeaconHeight;
 
 	AMazeMarker::StyleMarker(StartMarkerPad, StartMarkerBeacon, MarkerMaterial,
-		URoomLayout::TileToLocalLocation(Start, TileSize), StartMarkerColor, PadRadius, BeaconHeight, bVisible);
+		URoomLayout::TileToLocalLocation(Start, TileSize) + StartUp, StartMarkerColor, PadRadius, BeaconHeight, bVisible);
 	AMazeMarker::StyleMarker(EndMarkerPad, EndMarkerBeacon, MarkerMaterial,
-		URoomLayout::TileToLocalLocation(End, TileSize), EndMarkerColor, PadRadius, BeaconHeight, bVisible);
+		URoomLayout::TileToLocalLocation(End, TileSize) + EndUp, EndMarkerColor, PadRadius, BeaconHeight, bVisible);
 }
 
 // ------------------------------------------------------------------- Doors
 
+int32 ARoomLevelActor::GetNumFloors() const
+{
+	return Layout ? Layout->GetNumFloors() : 1;
+}
+
+float ARoomLevelActor::GetFloorHeight(int32 Floor) const
+{
+	// Each floor's slab sits on top of the walls below it.
+	return FMath::Max(Floor, 0) * (WallHeight + UMazeLibrary::FloorThickness);
+}
+
+FVector ARoomLevelActor::GetFloorTileWorldLocation(int32 Floor, FIntPoint Tile) const
+{
+	return GetActorTransform().TransformPosition(URoomLayout::TileToLocalLocation(Tile, TileSize) + FVector(0.0, 0.0, GetFloorHeight(Floor)));
+}
+
+int32 ARoomLevelActor::GetFloorAtWorldLocation(FVector WorldLocation) const
+{
+	const float Up = GetActorTransform().InverseTransformPosition(WorldLocation).Z;
+	// A little below a floor still counts as that floor, so standing on it is never the floor beneath.
+	const int32 Floor = FMath::FloorToInt32((Up + UMazeLibrary::FloorThickness) / (WallHeight + UMazeLibrary::FloorThickness));
+	return FMath::Clamp(Floor, 0, GetNumFloors() - 1);
+}
+
 TArray<FRoomDoorway> ARoomLevelActor::GetDoorways() const
 {
-	return Layout ? Layout->GetDoorways() : TArray<FRoomDoorway>();
+	return AllOnFloors<FRoomDoorway>(Layout, &URoomLayout::GetDoorways);
 }
 
 int32 ARoomLevelActor::GetNumDoorways() const
 {
-	return Layout ? Layout->GetDoorways().Num() : 0;
+	return GetDoorways().Num();
+}
+
+int32 ARoomLevelActor::GetDoorwayFloor(int32 DoorwayIndex) const
+{
+	int32 Floor = 0;
+	FindOnFloors<FRoomDoorway>(Layout, DoorwayIndex, &URoomLayout::GetDoorways, Floor);
+	return Floor;
 }
 
 FTransform ARoomLevelActor::GetDoorwayTransform(int32 DoorwayIndex) const
 {
-	if (!Layout || !Layout->GetDoorways().IsValidIndex(DoorwayIndex))
+	int32 Floor = 0;
+	const FRoomDoorway* Doorway = FindOnFloors<FRoomDoorway>(Layout, DoorwayIndex, &URoomLayout::GetDoorways, Floor);
+	if (!Doorway)
 	{
 		return GetActorTransform();
 	}
-	const FRoomDoorway& Doorway = Layout->GetDoorways()[DoorwayIndex];
-	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(Doorway), 0.f), URoomLayout::DoorwayToLocalLocation(Doorway, TileSize));
+	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(*Doorway), 0.f), URoomLayout::DoorwayToLocalLocation(*Doorway, TileSize) + FVector(0.0, 0.0, GetFloorHeight(Floor)));
 	FTransform World = Local * GetActorTransform();
 	World.SetScale3D(FVector::OneVector);
 	return World;
@@ -840,11 +1109,13 @@ FTransform ARoomLevelActor::GetDoorwayTransform(int32 DoorwayIndex) const
 
 FVector ARoomLevelActor::GetDoorwaySize(int32 DoorwayIndex) const
 {
-	if (!Layout || !Layout->GetDoorways().IsValidIndex(DoorwayIndex))
+	int32 Floor = 0;
+	const FRoomDoorway* Found = FindOnFloors<FRoomDoorway>(Layout, DoorwayIndex, &URoomLayout::GetDoorways, Floor);
+	if (!Found)
 	{
 		return FVector::ZeroVector;
 	}
-	const FRoomDoorway& Doorway = Layout->GetDoorways()[DoorwayIndex];
+	const FRoomDoorway& Doorway = *Found;
 	const float OpeningHeight = (DoorHeight > 0.f && DoorHeight < WallHeight) ? DoorHeight : WallHeight;
 	const FVector Size = URoomLayout::GetOpeningLocalSize(Doorway, TileSize, GetWallThickness());
 	return Doorway.bPassageAlongX ? FVector(Size.X, Size.Y, OpeningHeight) : FVector(Size.Y, Size.X, OpeningHeight);
@@ -957,7 +1228,7 @@ void ARoomLevelActor::SpawnDoors()
 		return;
 	}
 
-	const TArray<FRoomDoorway>& Doorways = Layout->GetDoorways();
+	const TArray<FRoomDoorway> Doorways = GetDoorways();   // Every floor's.
 	for (int32 Index = 0; Index < Doorways.Num(); ++Index)
 	{
 		FActorSpawnParameters SpawnParameters;
@@ -980,17 +1251,18 @@ void ARoomLevelActor::SpawnDoors()
 
 TArray<FRoomDoorway> ARoomLevelActor::GetWindows() const
 {
-	return Layout ? Layout->GetWindows() : TArray<FRoomDoorway>();
+	return AllOnFloors<FRoomDoorway>(Layout, &URoomLayout::GetWindows);
 }
 
 FTransform ARoomLevelActor::GetWindowTransform(int32 WindowIndex) const
 {
-	if (!Layout || !Layout->GetWindows().IsValidIndex(WindowIndex))
+	int32 Floor = 0;
+	const FRoomDoorway* Window = FindOnFloors<FRoomDoorway>(Layout, WindowIndex, &URoomLayout::GetWindows, Floor);
+	if (!Window)
 	{
 		return GetActorTransform();
 	}
-	const FRoomDoorway& Window = Layout->GetWindows()[WindowIndex];
-	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(Window), 0.f), URoomLayout::DoorwayToLocalLocation(Window, TileSize));
+	const FTransform Local(FRotator(0.f, URoomLayout::GetDoorwayYaw(*Window), 0.f), URoomLayout::DoorwayToLocalLocation(*Window, TileSize) + FVector(0.0, 0.0, GetFloorHeight(Floor)));
 	FTransform World = Local * GetActorTransform();
 	World.SetScale3D(FVector::OneVector);
 	return World;
@@ -998,16 +1270,21 @@ FTransform ARoomLevelActor::GetWindowTransform(int32 WindowIndex) const
 
 TArray<FRoomSpawnPoint> ARoomLevelActor::GetSpawnPoints() const
 {
-	return Layout ? Layout->GetSpawnPoints() : TArray<FRoomSpawnPoint>();
+	return AllOnFloors<FRoomSpawnPoint>(Layout, &URoomLayout::GetSpawnPoints);
+}
+
+int32 ARoomLevelActor::GetSpawnPointFloor(int32 SpawnPointIndex) const
+{
+	int32 Floor = 0;
+	FindOnFloors<FRoomSpawnPoint>(Layout, SpawnPointIndex, &URoomLayout::GetSpawnPoints, Floor);
+	return Floor;
 }
 
 FVector ARoomLevelActor::GetSpawnPointWorldLocation(int32 SpawnPointIndex) const
 {
-	if (!Layout || !Layout->GetSpawnPoints().IsValidIndex(SpawnPointIndex))
-	{
-		return GetActorLocation();
-	}
-	return GetTileWorldLocation(Layout->GetSpawnPoints()[SpawnPointIndex].Tile);
+	int32 Floor = 0;
+	const FRoomSpawnPoint* Point = FindOnFloors<FRoomSpawnPoint>(Layout, SpawnPointIndex, &URoomLayout::GetSpawnPoints, Floor);
+	return Point ? GetFloorTileWorldLocation(Floor, Point->Tile) : GetActorLocation();
 }
 
 void ARoomLevelActor::RemovePickupsAndEnemies()
@@ -1033,15 +1310,18 @@ void ARoomLevelActor::SpawnPickupsAndEnemies()
 
 	TSet<FString> Missing;
 	const FRotator Rotation(0.f, GetActorRotation().Yaw, 0.f);
-	for (const FRoomSpawnPoint& Point : Layout->GetSpawnPoints())
+	const TArray<FRoomSpawnPoint> Points = GetSpawnPoints();   // Every floor's.
+	for (int32 PointIndex = 0; PointIndex < Points.Num(); ++PointIndex)
 	{
+		const FRoomSpawnPoint& Point = Points[PointIndex];
+		const FVector PointLocation = GetSpawnPointWorldLocation(PointIndex);
 		if (Point.Kind == ERoomSpawnKind::Teleport)
 		{
 			FActorSpawnParameters TeleporterParameters;
 			TeleporterParameters.Owner = this;
 			TeleporterParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			UClass* Class = TeleporterClass ? TeleporterClass.Get() : ARoomTeleporter::StaticClass();
-			if (ARoomTeleporter* Teleporter = World->SpawnActor<ARoomTeleporter>(Class, GetTileWorldLocation(Point.Tile), Rotation, TeleporterParameters))
+			if (ARoomTeleporter* Teleporter = World->SpawnActor<ARoomTeleporter>(Class, PointLocation, Rotation, TeleporterParameters))
 			{
 				Teleporter->Number = Point.Number;
 				Teleporter->Rooms = this;
@@ -1065,7 +1345,7 @@ void ARoomLevelActor::SpawnPickupsAndEnemies()
 		// Pickups go exactly where they are marked. Enemies are nudged if they would start inside something.
 		SpawnParameters.SpawnCollisionHandlingOverride = bPickup
 			? ESpawnActorCollisionHandlingMethod::AlwaysSpawn : ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-		const FVector Location = GetTileWorldLocation(Point.Tile) + GetActorUpVector() * (bPickup ? 0.f : 100.f);
+		const FVector Location = PointLocation + GetActorUpVector() * (bPickup ? 0.f : 100.f);
 		if (AActor* Spawned = World->SpawnActor<AActor>(Class, Location, Rotation, SpawnParameters))
 		{
 			SpawnedPickupsAndEnemies.Add(Spawned);
@@ -1270,9 +1550,10 @@ FTransform ARoomLevelActor::GetPlayerStartTransform() const
 	{
 		const_cast<ARoomLevelActor*>(this)->BuildLayoutData();
 	}
-	const FIntPoint Tile = (Layout && Layout->IsWalkable(Layout->StartTile)) ? Layout->StartTile : FIntPoint::ZeroValue;
+	const bool bHasStart = Layout && Layout->HasStart();
+	const FIntPoint Tile = bHasStart ? Layout->StartTile : FIntPoint::ZeroValue;
 	// 100 units up so a standard character capsule (88 half-height) starts just above the floor.
-	const FVector Location = GetTileWorldLocation(Tile) + GetActorUpVector() * 100.f;
+	const FVector Location = GetFloorTileWorldLocation(bHasStart ? Layout->StartFloor : 0, Tile) + GetActorUpVector() * 100.f;
 	return FTransform(FRotator(0.f, GetActorRotation().Yaw, 0.f), Location);
 }
 

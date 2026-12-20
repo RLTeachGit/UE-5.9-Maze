@@ -224,6 +224,9 @@ def symbol_table(width):
         ("P1", "P1, P2, ...", "Pickup", "The number picks the entry in Pickup Classes. Use the same number as often as you like."),
         ("E1", "E1, E2, ...", "Enemy", "The number picks the entry in Enemy Classes. Always give a number: E on its own means the goal."),
         ("T2", "T1, T2, ...", "Teleporter", "T2 takes the player to level 2 and puts them on its S."),
+        ("O", "O", "Hole", "The letter O. On an upper floor it is a hole in the floor that you can look through and drop through."),
+        (">", "^ v &lt; &gt;", "Stairs", "One tile of stairs up to the next floor. The arrow points uphill. See Step 6."),
+        ("", "FLOOR", "The next floor up", "On a row of its own. Everything under it is the next floor."),
         ("", "(empty)", "Nothing", "Leave the cell truly empty, with no spaces."),
     ]:
         rows.append([Swatch(symbol), typed, meaning, notes])
@@ -264,14 +267,14 @@ def build():
     story += picture("excel_level_4.png", width, 88 * mm,
                      "The level 4 tab. The colours are added by the workbook to make the plan easy to read; only the letters matter.")
     story += [p("The letters", H2), symbol_table(width),
-              p("Letters can be capitals or lower case.", SMALL), PageBreak()]
+              p("Letters can be capitals or lower case.", SMALL)]
 
     story += [p("Rules for a plan that works", H2),
               bullets([
                   "Every area of floor is closed in by <b>#</b> cells, including the corners.",
                   "A <b>D</b> or <b>W</b> sits in a straight piece of wall, never on a corner.",
                   "<b>S</b>, <b>X</b>, <b>P</b>, <b>E</b> and <b>T</b> go where floor would be. You do not need a dot as well.",
-                  "Every room can be reached from <b>S</b> through doorways.",
+                  "Every room can be reached from <b>S</b> through doorways or up stairs.",
                   "Titles and notes are fine on the sheet if at least one empty row or column separates them from the plan.",
                   "No merged cells and no formulas inside the plan.",
               ]),
@@ -332,6 +335,35 @@ def build():
               ]),
               p("All the plans are built by the same Room Level, so they share its Pickup Classes and Enemy Classes. "
                 "P1 is the same kind of pickup in every level.", TIP),
+              p("Step 6: add floors and stairs", H2),
+              p("A level can have more floors above the ground floor. They are all drawn on the same sheet, one under the other."),
+              steps([
+                  "Under the ground floor, type <b>FLOOR</b> in a cell on a row of its own. Everything below that row is the next floor up. "
+                  "You can write <b>FLOOR 2</b> to remind yourself which it is. Add another <b>FLOOR</b> row for a third floor.",
+                  "Draw the upper floor under that row, <b>in the same columns</b> as the ground floor, so the two sit exactly on top of each other. "
+                  "The easy way: copy the ground floor's rows, paste them under the <b>FLOOR</b> row, then change the rooms.",
+                  "On the <b>lower</b> floor, draw the stairs as a run of arrows that point uphill: <b>&gt;</b> climbs to the right on the sheet, "
+                  "<b>&lt;</b> to the left, <b>^</b> up the sheet and <b>v</b> (a small letter v) down it.",
+                  "Use <b>at least 4 arrows</b> in a row. Each arrow is one tile, and fewer would be too steep to walk up. "
+                  "For wider stairs, draw the same run again in the next row.",
+                  "Leave floor in front of the first arrow. On the floor above, there must be floor in the cell just past the last arrow: that is where you step off.",
+                  "For a hole to look or drop through, type the letter <b>O</b> on the upper floor.",
+              ]),
+              p("You do not draw anything over the stairs. The cells above them are cut out of the upper floor for you, "
+                "with a rail round the opening, whatever you typed there.", TIP),
+              *picture("unreal_stairs.jpg", width * 0.8, 95 * mm,
+                       "Top: the stairs in level_5, drawn as two rows of four arrows. Bottom: the same stairs from upstairs. "
+                       "The opening and its rails are made for you."),
+              p("Good to know:"),
+              bullets([
+                  "The whole level has <b>one S</b> and at most one <b>X</b>, on whichever floors you like.",
+                  "Every floor needs its own walls. A pickup, enemy, door or window belongs to the floor it is drawn on.",
+                  "Only the top floor gets a roof. The other floors have the floor above as their ceiling, with lights under it.",
+                  "The map in the corner shows the floor you are standing on, and says which: <i>Floor 1 of 2</i>. "
+                  "Stairs are drawn as short bars; faint bars are stairs that come up from the floor below.",
+                  "Floors are 3.2 m apart: the Wall Height plus the thickness of a floor.",
+              ]),
+              p("<b>Content/Levels/level_5.csv</b> is a two-floor level to try: drag it into the Content Browser, then into a level."),
               p("Changing a plan later", H2),
               p("Edit the tab in Excel and save the CSV again over the old one. Unreal notices and re-imports the plan, "
                 "and every level that uses it rebuilds. If nothing happens, right-click the Room Floor Plan asset and choose <b>Reimport</b>."),
@@ -342,6 +374,10 @@ def build():
                      ["Nothing appears on a P or E cell in the game", "There is no entry for that number in Pickup Classes or Enemy Classes. The Output Log says which."],
                      ["A pickup sits in the floor, or faces the wrong way", "In its Blueprint, hang the mesh on Visuals and move or turn Visuals. A pickup's touch area hangs on Visuals too, so it moves with the mesh. The pickup's own origin is the middle of the tile at floor level and cannot be moved. Maze Pickup, Maze Key, Maze Lock and Room Teleporter all have Visuals."],
                      ["A teleporter does nothing", "There is no plan with that number in the same folder. Check the name ends in the number, for example level_2."],
+                     ["<i>The stairs on floor 1 are too steep to walk up</i>", "Floor Plan Problem on the Room Level says how many arrows the run needs. Add arrows to make it longer."],
+                     ["<i>Part of the level cannot be reached from the start</i>", "A floor has no stairs up to it, or a room has no doorway. The level is still built, so you can look for the gap."],
+                     ["Arrows turn into plain floor", "Stairs go on the floor they start from. Arrows on the top floor, or in a level with one floor, have nowhere to climb to."],
+                     ["A message about stepping off, naming a cell", "On the floor above, the cell just past the last arrow is a wall or a hole. Make it floor."],
                      ["The level looks different from the sheet", "The top row of the sheet is the far side of the level. Use the map in the corner of the screen: it is the same way up as the sheet."]],
                     [62 * mm, width - 62 * mm])]),
               PageBreak()]
@@ -617,6 +653,9 @@ def build():
               p("A roof would hide the ghost from above. In the Follow and Top Down views, anything with the tag "
                 "<b>hide_in_playback</b> is hidden while playback runs and shown again afterwards. A Room Level's roof already has the tag. "
                 "For your own roof or ceiling, select it and add <b>hide_in_playback</b> under <b>Tags</b> in the Details panel."),
+              p("In a level with more than one floor, the floors above the ghost would hide it too. A part with the tag "
+                "<b>hide_above_in_playback</b> is hidden only while it is higher than the ghost, and comes back as the ghost climbs up to it. "
+                "A Room Level's upper floors already have the tag. For a floor you built yourself, put the tag on each of its components, placed at that floor's height."),
               p("Trying it without a Blueprint", H2),
               p("While playing, press <b>/</b> to open the console (or <b>F6</b>; on a Mac the F keys need <b>fn</b> held, so <b>fn+F6</b>) and type a command. In the editor you can also type in the "
                 "<b>Cmd</b> box at the bottom of <b>Window &gt; Output Log</b>; press <b>Shift+F1</b> first to free the mouse."),
@@ -658,6 +697,8 @@ def build():
                      ["Wall Thickness", "25", "How thick the walls are built. 100 fills the whole cell."],
                      ["Wall Height / Door Height", "300 / 220", "In Unreal units (centimetres)."],
                      ["Window Bottom / Window Top", "100 / 220", "The height of the opening in a window."],
+                     ["Stair Rails / Stair Rail Height", "on / 100", "Rails round the opening where stairs come up through a floor."],
+                     ["Step Height", "20", "How tall each step looks. The player walks on a smooth slope under the steps, so any height is easy to climb."],
                      ["Use Maze Character", "on", "Gives the player a walking character on the S cell."],
                      ["Show Map", "on", "Puts a map of the level in the corner of the screen."]],
                     [58 * mm, 22 * mm, width - 80 * mm]),

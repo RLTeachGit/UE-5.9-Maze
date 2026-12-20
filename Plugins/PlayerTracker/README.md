@@ -134,6 +134,8 @@ A roof would hide the ghost from above, and looking at a roof from an angle make
 - A roof built by the Maze Generator plugin's **Room Level** already has the tag.
 - For your own roof or ceiling: select it, find **Tags** in the Details panel (under **Actor** for the whole actor, or **Component Tags** on one component), and add `hide_in_playback`.
 
+**Floors above the ghost.** In a building with more than one floor, the floors over the ghost's head would hide it as well, but they should come back when it climbs the stairs. A component with the tag **`hide_above_in_playback`** is hidden only while its own position is higher than the ghost, and shown once the ghost is level with it or above. Put the tag on every component that makes up the floor (its walls and its slab, say), each one placed at that floor's height. Parts attached to a tagged component are not hidden with it, so tag them too. The Maze Generator plugin's Room Level does this for its upper floors. Everything is shown again when playback ends.
+
 ## One map, several layouts
 
 Some games change the layout without changing the map. In this project a teleporter swaps the floor plan inside the same map. A path walked in one layout means nothing in the next, and drawn there it would run through walls and out of the rooms.
@@ -209,6 +211,7 @@ To change how playback looks, make a Blueprint child of **Player Tracker Playbac
 | Show Window / Show Trail / Show Event Markers | on | Turn each part off. |
 | Camera Distance | 900 | How far the camera is from the ghost. |
 | Hide Tag | hide_in_playback | The tag that marks things to hide in the Follow and Top Down views. |
+| Hide Above Tag | hide_above_in_playback | The tag that marks components to hide only while they are higher than the ghost. |
 | Trail Height Offset | -70 | Moves the trail up or down. The default puts it near a character's feet. |
 | Ghost Color / Trail Color / Event Color | blue / blue / yellow | The colours. |
 | Widget Class | Player Tracker Widget | Your own Widget Blueprint child of Player Tracker Widget, to restyle the window. |

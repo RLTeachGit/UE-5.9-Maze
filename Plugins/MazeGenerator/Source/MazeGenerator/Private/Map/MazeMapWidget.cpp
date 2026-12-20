@@ -88,6 +88,10 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 		}
 	}
 
+	// The start and end of a level with floors are kept by its ground floor's plan, whichever floor is drawn.
+	FIntPoint StartOverride = FIntPoint::ZeroValue;
+	FIntPoint EndOverride = FIntPoint::ZeroValue;
+	bool bOverride = false;
 	if (const AMazeActor* MazeActor = Cast<AMazeActor>(CachedSourceActor.Get()))
 	{
 		OutSource.Grid = MazeActor->GetDisplayedGrid();
@@ -100,6 +104,7 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 		OutSource.Transform = Rooms->GetActorTransform();
 		OutSource.CellSize = Rooms->TileSize;
 		OutSource.bThinWalls = Rooms->HasThinWalls();
+		OutSource.FloorStep = Rooms->GetFloorHeight(1);
 	}
 	else if (const AMazeMapData* MapData = Cast<AMazeMapData>(CachedSourceActor.Get()))
 	{
@@ -108,6 +113,22 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 		OutSource.Transform = MapData->GetActorTransform();
 		OutSource.CellSize = MapData->CellSize;
 		OutSource.bThinWalls = MapData->bThinWalls;
+		OutSource.FloorStep = MapData->FloorHeight;
+	}
+
+	if (const URoomLayout* Whole = OutSource.Grid ? nullptr : OutSource.Layout; Whole && Whole->GetNumFloors() > 1 && OutSource.FloorStep > 1.f)
+	{
+		// The map shows one floor at a time: the one the player's feet are on.
+		const APawn* Pawn = GetOwningPlayerPawn();
+		OutSource.NumFloors = Whole->GetNumFloors();
+		OutSource.Floor = Pawn ? OutSource.FloorAt(Pawn->GetActorLocation() - FVector(0.0, 0.0, Pawn->GetSimpleCollisionHalfHeight())) : Whole->StartFloor;
+		OutSource.Layout = Whole->GetFloor(OutSource.Floor);
+		OutSource.Below = OutSource.Floor > 0 ? Whole->GetFloor(OutSource.Floor - 1) : nullptr;
+		OutSource.bStartHere = Whole->StartFloor == OutSource.Floor;
+		OutSource.bEndHere = Whole->EndFloor == OutSource.Floor;
+		StartOverride = Whole->StartTile;
+		EndOverride = Whole->EndTile;
+		bOverride = true;
 	}
 
 	if (OutSource.Grid)
@@ -120,8 +141,8 @@ bool UMazeMapWidget::FindSource(FSource& OutSource) const
 	else if (OutSource.Layout)
 	{
 		OutSource.Size = FIntPoint(OutSource.Layout->GetWidth(), OutSource.Layout->GetHeight());
-		OutSource.Start = OutSource.Layout->StartTile;
-		OutSource.End = OutSource.Layout->EndTile;
+		OutSource.Start = bOverride ? StartOverride : OutSource.Layout->StartTile;
+		OutSource.End = bOverride ? EndOverride : OutSource.Layout->EndTile;
 		OutSource.Revision = OutSource.Layout->GetRevision();
 	}
 	return OutSource.Size.X > 0 && OutSource.Size.Y > 0 && OutSource.CellSize > 0.f;
@@ -362,6 +383,40 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 	}
 	++LayerId;
 
+	// ---- Stairs: a bar across each tile, like treads. Brighter for stairs going up, dimmer for the ones that come up from below.
+	if (Source.Layout && Source.NumFloors > 1)
+	{
+		const auto DrawFlights = [&](const URoomLayout* Plan, const FLinearColor& Colour)
+		{
+			for (const FRoomStairs& Flight : Plan->GetStairs())
+			{
+				for (int32 Along = 0; Along < Flight.Length; ++Along)
+				{
+					const FIntPoint Tile = Flight.Foot + Flight.Direction * Along;
+					const FVector2f Across(-Flight.Direction.Y * 0.4f, Flight.Direction.X * 0.4f);
+					for (const float Offset : { -0.25f, 0.25f })
+					{
+						const FVector2f Middle = FVector2f(Tile.X, Tile.Y) + FVector2f(Flight.Direction.X, Flight.Direction.Y) * Offset;
+						Line[0] = CellsToScreen(Middle - Across);
+						Line[1] = CellsToScreen(Middle + Across);
+						FSlateDrawElement::MakeLines(OutDrawElements, LayerId, WholeGeometry, Line, ESlateDrawEffect::None, Colour, true, FMath::Max(WallThickness * 0.6f, 1.f));
+					}
+				}
+			}
+		};
+		DrawFlights(Source.Layout, StairsColor);
+		if (Source.Below)
+		{
+			DrawFlights(Source.Below, StairsColor.CopyWithNewOpacity(StairsColor.A * 0.45f));
+		}
+
+		// Which floor this is.
+		const FSlateFontInfo FloorFont = FCoreStyle::GetDefaultFontStyle("Bold", FMath::Max(FMath::RoundToInt32(MarkerSize * 0.8f), 7));
+		FSlateDrawElement::MakeText(OutDrawElements, LayerId + 1,
+			AllottedGeometry.ToPaintGeometry(FVector2f(Size, MarkerSize * 2.f), FSlateLayoutTransform(TopLeft + FVector2f(6.f, 4.f))),
+			FString::Printf(TEXT("Floor %d of %d"), Source.Floor + 1, Source.NumFloors), FloorFont, ESlateDrawEffect::None, WallColor);
+	}
+
 	// ---- Start and end cells.
 	if (bShowStartAndEnd)
 	{
@@ -375,8 +430,15 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 				AllottedGeometry.ToPaintGeometry(FVector2f(Box), FSlateLayoutTransform(Centre - FVector2f(Box * 0.28f, Box * 0.48f))),
 				FString(Letter), Font, ESlateDrawEffect::None, FLinearColor::Black);
 		};
-		DrawLabelled(Source.Start, StartColor, TEXT("S"));
-		DrawLabelled(Source.End, EndColor, TEXT("E"));
+		// Only the ones on the floor being drawn.
+		if (Source.bStartHere)
+		{
+			DrawLabelled(Source.Start, StartColor, TEXT("S"));
+		}
+		if (Source.bEndHere)
+		{
+			DrawLabelled(Source.End, EndColor, TEXT("E"));
+		}
 	}
 	LayerId += 2;
 
@@ -388,6 +450,11 @@ int32 UMazeMapWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allot
 		{
 			if (const AActor* Actor = Tagged.Get())
 			{
+				// On another floor: not on this map.
+				if (Source.NumFloors > 1 && Source.FloorAt(Actor->GetActorLocation()) != Source.Floor)
+				{
+					continue;
+				}
 				if (Actor != PlayerPawn && !Actor->IsHidden())
 				{
 					DrawSquare(CellsToScreen(WorldToCells(Actor->GetActorLocation())), MarkerSize * 0.8f, TaggedActorColor);

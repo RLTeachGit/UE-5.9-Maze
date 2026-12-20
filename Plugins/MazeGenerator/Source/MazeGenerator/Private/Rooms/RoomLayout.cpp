@@ -29,7 +29,7 @@ namespace
 
 	bool IsWalkableKind(uint8 Kind)
 	{
-		return Kind != (uint8)ERoomTile::Solid && Kind != (uint8)ERoomTile::Window;
+		return Kind != (uint8)ERoomTile::Solid && Kind != (uint8)ERoomTile::Window && Kind != (uint8)ERoomTile::Hole;
 	}
 
 	/** A1, B7, AA12: how a spreadsheet names a cell. */
@@ -43,7 +43,7 @@ namespace
 		return FString::Printf(TEXT("%s%d"), *Letters, Line + 1);
 	}
 
-	const TCHAR* const PlanSymbolHelp = TEXT("Use # for walls, . for floor, : for corridor, D for a doorway, W for a window, S for the start, X for the end, P1 P2 ... for pickups, E1 E2 ... for enemies and T1 T2 ... for teleporters to other levels.");
+	const TCHAR* const PlanSymbolHelp = TEXT("Use # for walls, . for floor, : for corridor, D for a doorway, W for a window, S for the start, X for the end, P1 P2 ... for pickups, E1 E2 ... for enemies, T1 T2 ... for teleporters to other levels, O for a hole in an upper floor, and the arrows ^ v < > for stairs up to the next floor, pointing uphill. A row that says FLOOR starts the next floor up.");
 
 	struct FRouteNode
 	{
@@ -71,9 +71,148 @@ void URoomLayout::Initialize(int32 InWidth, int32 InHeight)
 	Windows.Reset();
 	SpawnPoints.Reset();
 	UsedDoorSlots.Reset();
+	UpperFloors.Reset();
+	Stairs.Reset();
+	PlanWarnings.Reset();
+	PlanOrigin = FIntPoint(-1, -1);
 	StartTile = FIntPoint(-1, -1);
 	EndTile = FIntPoint(-1, -1);
+	StartFloor = 0;
+	EndFloor = 0;
 	++Revision;
+}
+
+URoomLayout* URoomLayout::GetFloor(int32 Floor) const
+{
+	if (Floor == 0)
+	{
+		return const_cast<URoomLayout*>(this);
+	}
+	return UpperFloors.IsValidIndex(Floor - 1) ? UpperFloors[Floor - 1].Get() : nullptr;
+}
+
+FIntPoint URoomLayout::GetStairsDirection(ERoomTile Kind)
+{
+	switch (Kind)
+	{
+	case ERoomTile::StairsPlusX:  return FIntPoint(1, 0);
+	case ERoomTile::StairsMinusX: return FIntPoint(-1, 0);
+	case ERoomTile::StairsPlusY:  return FIntPoint(0, 1);
+	case ERoomTile::StairsMinusY: return FIntPoint(0, -1);
+	default:                      return FIntPoint::ZeroValue;
+	}
+}
+
+FString URoomLayout::GetCellName(FIntPoint Tile) const
+{
+	// The top line of a plan is the row furthest along +X.
+	return PlanOrigin.X < 0 ? FString() : CellName(PlanOrigin.X + (Width - 1 - Tile.X), PlanOrigin.Y + Tile.Y);
+}
+
+void URoomLayout::RebuildStairs()
+{
+	Stairs.Reset();
+	for (int32 Y = 0; Y < Height; ++Y)
+	{
+		for (int32 X = 0; X < Width; ++X)
+		{
+			const FIntPoint Tile(X, Y);
+			const ERoomTile Kind = GetTile(Tile);
+			const FIntPoint Uphill = GetStairsDirection(Kind);
+			// A flight starts at a stair tile with no stair tile of the same kind below it.
+			if (!IsStairs(Kind) || (IsInside(Tile - Uphill) && GetTile(Tile - Uphill) == Kind))
+			{
+				continue;
+			}
+			FRoomStairs& Flight = Stairs.AddDefaulted_GetRef();
+			Flight.Foot = Tile;
+			Flight.Direction = Uphill;
+			Flight.Length = 1;
+			while (IsInside(Flight.Landing()) && GetTile(Flight.Landing()) == Kind)
+			{
+				++Flight.Length;
+			}
+		}
+	}
+}
+
+bool URoomLayout::IsWholeLevelReachable() const
+{
+	const int32 NumFloors = GetNumFloors();
+	const int32 PerFloor = Width * Height;
+	if (!HasStart() || PerFloor == 0)
+	{
+		return IsFullyConnected();
+	}
+
+	int32 Wanted = 0;
+	for (int32 Floor = 0; Floor < NumFloors; ++Floor)
+	{
+		Wanted += GetFloor(Floor)->GetNumWalkableTiles();
+	}
+
+	TArray<bool> bReached;
+	bReached.Init(false, PerFloor * NumFloors);
+	TArray<FIntVector> Queue;   // X and Y are the tile, Z the floor.
+	const auto Visit = [&](int32 Floor, FIntPoint Tile)
+	{
+		const URoomLayout* Plan = GetFloor(Floor);
+		if (Plan && Plan->IsInside(Tile) && Plan->IsWalkable(Tile) && !bReached[Floor * PerFloor + TileIndex(Tile.X, Tile.Y)])
+		{
+			bReached[Floor * PerFloor + TileIndex(Tile.X, Tile.Y)] = true;
+			Queue.Add(FIntVector(Tile.X, Tile.Y, Floor));
+		}
+	};
+	Visit(StartFloor, StartTile);
+	int32 Reached = 0;
+	for (int32 Head = 0; Head < Queue.Num(); ++Head)
+	{
+		++Reached;
+		const FIntPoint Tile(Queue[Head].X, Queue[Head].Y);
+		const int32 Floor = Queue[Head].Z;
+		const URoomLayout* Plan = GetFloor(Floor);
+		for (const FIntPoint& Step : SideSteps)
+		{
+			const FIntPoint Next = Tile + Step;
+			Visit(Floor, Next);
+			// Step into a hole and you land on whatever is below it.
+			for (int32 Below = Floor; Below > 0 && GetFloor(Below)->GetTile(Next) == ERoomTile::Hole; --Below)
+			{
+				Visit(Below - 1, Next);
+			}
+		}
+		// Up the stairs from their top tile, and down them from the landing.
+		for (const FRoomStairs& Flight : Plan->GetStairs())
+		{
+			if (Flight.Top() == Tile)
+			{
+				Visit(Floor + 1, Flight.Landing());
+			}
+		}
+		if (const URoomLayout* Under = Floor > 0 ? GetFloor(Floor - 1) : nullptr)
+		{
+			for (const FRoomStairs& Flight : Under->GetStairs())
+			{
+				if (Flight.Landing() == Tile)
+				{
+					Visit(Floor - 1, Flight.Top());
+				}
+			}
+		}
+	}
+	return Reached == Wanted;
+}
+
+bool URoomLayout::HasStart() const
+{
+	const URoomLayout* Floor = GetFloor(StartFloor);
+	return Floor && Floor->IsWalkable(StartTile);
+}
+
+bool URoomLayout::HasEnd() const
+{
+	const URoomLayout* Floor = GetFloor(EndFloor);
+	return Floor && Floor->IsWalkable(EndTile);
 }
 
 ERoomTile URoomLayout::GetTile(FIntPoint Tile) const
@@ -106,7 +245,9 @@ bool URoomLayout::IsWall(FIntPoint Tile) const
 	{
 		for (int32 DY = -1; DY <= 1; ++DY)
 		{
-			if ((DX != 0 || DY != 0) && IsWalkable(Tile + FIntPoint(DX, DY)))
+			// A hole needs walls round it as much as floor does.
+			const FIntPoint Next = Tile + FIntPoint(DX, DY);
+			if ((DX != 0 || DY != 0) && (IsWalkable(Next) || GetTile(Next) == ERoomTile::Hole))
 			{
 				return true;
 			}
@@ -606,9 +747,20 @@ void URoomLayout::FinishLayout()
 		DiscoverRooms();
 	}
 	RebuildDoorways();
+	RebuildStairs();
 
-	if (!IsWalkable(StartTile))
+	if (bUpperFloor)
 	{
+		// An upper floor keeps a start or an end that was drawn on it, and never chooses one: the ground floor's layout does that.
+		StartTile = IsWalkable(StartTile) ? StartTile : FIntPoint(-1, -1);
+		EndTile = IsWalkable(EndTile) ? EndTile : FIntPoint(-1, -1);
+		++Revision;
+		return;
+	}
+
+	if (!HasStart())
+	{
+		StartFloor = 0;
 		StartTile = FIntPoint(-1, -1);
 		if (Rooms.Num() > 0)
 		{
@@ -628,8 +780,15 @@ void URoomLayout::FinishLayout()
 		}
 	}
 
-	if (!IsWalkable(EndTile) && IsWalkable(StartTile))
+	if (!HasEnd() && StartFloor != 0)
 	{
+		// The start is upstairs and no end was drawn: the first room on the ground floor will do.
+		EndFloor = Rooms.Num() > 0 ? 0 : StartFloor;
+		EndTile = Rooms.Num() > 0 ? Rooms[0].Centre : StartTile;
+	}
+	else if (!HasEnd() && IsWalkable(StartTile))
+	{
+		EndFloor = 0;
 		// The goal is the room that takes longest to walk to.
 		const TArray<int32> Distance = DistancesFrom(StartTile);
 		EndTile = StartTile;
@@ -807,6 +966,19 @@ void URoomLayout::CopyFrom(const URoomLayout* Other)
 	UsedDoorSlots = Other->UsedDoorSlots;
 	StartTile = Other->StartTile;
 	EndTile = Other->EndTile;
+	StartFloor = Other->StartFloor;
+	EndFloor = Other->EndFloor;
+	bUpperFloor = Other->bUpperFloor;
+	Stairs = Other->Stairs;
+	PlanWarnings = Other->PlanWarnings;
+	PlanOrigin = Other->PlanOrigin;
+	UpperFloors.Reset();
+	for (const URoomLayout* Upper : Other->UpperFloors)
+	{
+		URoomLayout* Copy = NewObject<URoomLayout>(this);
+		Copy->CopyFrom(Upper);
+		UpperFloors.Add(Copy);
+	}
 	++Revision;
 }
 
@@ -838,6 +1010,18 @@ bool URoomLayout::ParsePlanCell(const FString& Token, FPlanCell& OutCell)
 	if (Symbol == TEXT("W"))
 	{
 		OutCell.Kind = ERoomTile::Window;
+		return true;
+	}
+	if (Symbol == TEXT("O"))
+	{
+		OutCell.Kind = ERoomTile::Hole;
+		return true;
+	}
+	// Stairs: an arrow pointing uphill. Up the sheet is +X and to the right is +Y.
+	if (Symbol == TEXT("^") || Symbol == TEXT("V") || Symbol == TEXT(">") || Symbol == TEXT("<"))
+	{
+		OutCell.Kind = Symbol == TEXT("^") ? ERoomTile::StairsPlusX : Symbol == TEXT("V") ? ERoomTile::StairsMinusX
+			: Symbol == TEXT(">") ? ERoomTile::StairsPlusY : ERoomTile::StairsMinusY;
 		return true;
 	}
 
@@ -895,7 +1079,38 @@ bool URoomLayout::IsSpreadsheetText(const FString& Text, TCHAR& OutDelimiter)
 	return Commas + Semicolons + Tabs > 0;
 }
 
-bool URoomLayout::ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& OutRows, FString& Error)
+bool URoomLayout::IsFloorMarkerLine(const FString& Line)
+{
+	// FLOOR, or FLOOR 2, in one cell and nothing else on the line.
+	static const TCHAR* const FloorMarkerDelimiters[] = { TEXT(","), TEXT(";"), TEXT("\t") };
+	FString Only;
+	TArray<FString> Cells;
+	Line.Replace(TEXT("\""), TEXT("")).ParseIntoArray(Cells, FloorMarkerDelimiters, UE_ARRAY_COUNT(FloorMarkerDelimiters), true);
+	if (Cells.Num() == 0)
+	{
+		Cells.Add(Line);
+	}
+	for (const FString& Cell : Cells)
+	{
+		const FString Written = Cell.TrimStartAndEnd();
+		if (!Written.IsEmpty())
+		{
+			if (!Only.IsEmpty())
+			{
+				return false;
+			}
+			Only = Written.ToUpper();
+		}
+	}
+	if (!Only.RemoveFromStart(TEXT("FLOOR")))
+	{
+		return false;
+	}
+	Only.TrimStartAndEndInline();
+	return Only.IsEmpty() || Only.IsNumeric();
+}
+
+bool URoomLayout::ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& OutRows, FString& Error, int32 FirstLine, const FIntRect* Forced, FIntRect* OutRange)
 {
 	TCHAR Delimiter = TEXT(',');
 	IsSpreadsheetText(Text, Delimiter);
@@ -1029,7 +1244,7 @@ bool URoomLayout::ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& Ou
 					if (IsInPlan(Line + DL, Column + DC))
 					{
 						Error = FString::Printf(TEXT("Cell %s: '%s' is not a floor plan symbol. %s Keep titles and notes at least one empty cell away from the plan."),
-							*CellName(Line, Column), *Sheet[Line][Column].Written.Left(20), PlanSymbolHelp);
+							*CellName(Line + FirstLine, Column), *Sheet[Line][Column].Written.Left(20), PlanSymbolHelp);
 						return false;
 					}
 				}
@@ -1037,6 +1252,15 @@ bool URoomLayout::ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& Ou
 		}
 	}
 
+	if (OutRange)
+	{
+		*OutRange = FIntRect(Min, Max);
+	}
+	if (Forced)
+	{
+		Min = Forced->Min;
+		Max = Forced->Max;
+	}
 	OutRows.Reset();
 	for (int32 Line = Min.X; Line <= Max.X; ++Line)
 	{
@@ -1124,6 +1348,10 @@ bool URoomLayout::LooksLikeFloorPlan(const FString& Text)
 	Text.ParseIntoArrayLines(Lines, true);
 	for (const FString& Line : Lines)
 	{
+		if (IsFloorMarkerLine(Line))
+		{
+			continue;
+		}
 		if (bSpreadsheet)
 		{
 			TArray<FString> Cells;
@@ -1156,46 +1384,240 @@ bool URoomLayout::FromFloorPlanText(const FString& Text, FString& Error)
 	Error.Reset();
 
 	// Read and check everything before changing anything, so a bad plan leaves the old layout alone.
-	TArray<TArray<FPlanCell>> Rows;
 	TCHAR Delimiter;
 	const bool bSpreadsheet = IsSpreadsheetText(Text, Delimiter);
-	if (!(bSpreadsheet ? ReadCsvPlan(Text, Rows, Error) : ReadTextPlan(Text, Rows, Error)))
+
+	// A line that says FLOOR ends one floor and starts the next one up.
+	TArray<FString> Lines;
+	Text.ParseIntoArrayLines(Lines, false);
+	TArray<FString> Sections;
+	TArray<int32> FirstLines;
+	Sections.AddDefaulted();
+	FirstLines.Add(0);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
 	{
-		return false;
+		if (IsFloorMarkerLine(Lines[Index]))
+		{
+			Sections.AddDefaulted();
+			FirstLines.Add(Index + 1);
+		}
+		else
+		{
+			Sections.Last() += Lines[Index];
+			Sections.Last().AppendChar(TEXT('\n'));
+		}
+	}
+	const auto IsBlank = [](const FString& Section)
+	{
+		for (const TCHAR Character : Section)
+		{
+			if (!FChar::IsWhitespace(Character) && Character != TEXT(',') && Character != TEXT(';') && Character != TEXT('"'))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	// FLOOR above the first floor is allowed, and so is one left at the very bottom of the sheet.
+	if (Sections.Num() > 1 && IsBlank(Sections[0]))
+	{
+		Sections.RemoveAt(0);
+		FirstLines.RemoveAt(0);
+	}
+	if (Sections.Num() > 1 && IsBlank(Sections.Last()))
+	{
+		Sections.Pop();
+		FirstLines.Pop();
+	}
+	const int32 NumFloors = Sections.Num();
+	const auto Named = [NumFloors](int32 Floor, const FString& Message)
+	{
+		return NumFloors > 1 ? FString::Printf(TEXT("Floor %d: %s"), Floor + 1, *Message) : Message;
+	};
+
+	TArray<TArray<TArray<FPlanCell>>> Floors;
+	Floors.SetNum(NumFloors);
+	TArray<FIntRect> Ranges;
+	Ranges.SetNum(NumFloors);
+	for (int32 Floor = 0; Floor < NumFloors; ++Floor)
+	{
+		if (NumFloors > 1 && IsBlank(Sections[Floor]))
+		{
+			Error = FString::Printf(TEXT("Floor %d is empty: there is nothing drawn between two FLOOR rows."), Floor + 1);
+			return false;
+		}
+		FString Problem;
+		if (!(bSpreadsheet ? ReadCsvPlan(Sections[Floor], Floors[Floor], Problem, FirstLines[Floor], nullptr, &Ranges[Floor]) : ReadTextPlan(Sections[Floor], Floors[Floor], Problem)))
+		{
+			Error = Named(Floor, Problem);
+			return false;
+		}
+	}
+	FIntRect WholeRange;
+	if (bSpreadsheet && NumFloors > 1)
+	{
+		// Read the floors again over the same lines and columns, so that a cell is the same place on every floor:
+		// column A is column A, and the first row under FLOOR is the first row of the sheet.
+		FIntRect& Whole = WholeRange;
+		Whole = Ranges[0];
+		for (const FIntRect& Range : Ranges)
+		{
+			Whole.Min = FIntPoint(FMath::Min(Whole.Min.X, Range.Min.X), FMath::Min(Whole.Min.Y, Range.Min.Y));
+			Whole.Max = FIntPoint(FMath::Max(Whole.Max.X, Range.Max.X), FMath::Max(Whole.Max.Y, Range.Max.Y));
+		}
+		for (int32 Floor = 0; Floor < NumFloors; ++Floor)
+		{
+			FString Problem;
+			ReadCsvPlan(Sections[Floor], Floors[Floor], Problem, FirstLines[Floor], &Whole);
+		}
 	}
 
-	const int32 NewWidth = Rows.Num();
-	const int32 NewHeight = NewWidth > 0 ? Rows[0].Num() : 0;
+	// Every floor is the same size, so they stack.
+	int32 NewWidth = 0;
+	int32 NewHeight = 0;
+	for (const TArray<TArray<FPlanCell>>& Rows : Floors)
+	{
+		NewWidth = FMath::Max(NewWidth, Rows.Num());
+		NewHeight = FMath::Max(NewHeight, Rows.Num() > 0 ? Rows[0].Num() : 0);
+	}
 	if (NewWidth > MaxLayoutSize || NewHeight > MaxLayoutSize)
 	{
 		Error = FString::Printf(TEXT("The floor plan is too big. The limit is %d by %d."), MaxLayoutSize, MaxLayoutSize);
 		return false;
 	}
 
+	for (TArray<TArray<FPlanCell>>& Rows : Floors)
+	{
+		Rows.SetNum(NewWidth);
+		for (TArray<FPlanCell>& Row : Rows)
+		{
+			Row.SetNum(NewHeight);
+		}
+	}
+	// Where each floor's top left cell is on the sheet, so problems can name the cell.
+	TArray<FIntPoint> Origins;
+	for (int32 Floor = 0; Floor < NumFloors; ++Floor)
+	{
+		const FIntPoint Corner = (bSpreadsheet && NumFloors > 1) ? WholeRange.Min : Ranges[Floor].Min;
+		Origins.Add(bSpreadsheet ? FIntPoint(FirstLines[Floor] + Corner.X, Corner.Y) : FIntPoint(-1, -1));
+	}
+
+	// Stairs open the floor above them, whatever was drawn there. On the top floor they have nowhere to go.
+	TArray<FString> Warnings;
+	for (int32 Line = 0; Line < NewWidth; ++Line)
+	{
+		for (int32 Column = 0; Column < NewHeight; ++Column)
+		{
+			FPlanCell& Top = Floors[NumFloors - 1][Line][Column];
+			if (IsStairs(Top.Kind))
+			{
+				Top.Kind = ERoomTile::Room;
+				if (Warnings.Num() == 0)
+				{
+					const FString Where = bSpreadsheet ? FString::Printf(TEXT(" (cell %s)"), *CellName(Origins.Last().X + Line, Origins.Last().Y + Column)) : FString();
+					Warnings.Add(NumFloors > 1
+						? FString::Printf(TEXT("There are stairs on the top floor%s, with no floor above for them to reach. They were left as plain floor."), *Where)
+						: FString::Printf(TEXT("There are stairs%s but only one floor. Add a row that says FLOOR and draw the next floor under it. They were left as plain floor."), *Where));
+				}
+			}
+			for (int32 Floor = 0; Floor + 1 < NumFloors; ++Floor)
+			{
+				if (IsStairs(Floors[Floor][Line][Column].Kind))
+				{
+					FPlanCell Open;
+					Open.Kind = ERoomTile::Hole;
+					Floors[Floor + 1][Line][Column] = Open;
+				}
+			}
+		}
+	}
+
 	int32 NumStarts = 0;
 	int32 NumEnds = 0;
-	bool bAnyFloor = false;
-	for (const TArray<FPlanCell>& Row : Rows)
+	for (int32 Floor = 0; Floor < NumFloors; ++Floor)
 	{
-		for (const FPlanCell& Cell : Row)
+		TArray<TArray<FPlanCell>>& Rows = Floors[Floor];
+		bool bAnyFloor = false;
+		for (TArray<FPlanCell>& Row : Rows)
 		{
-			NumStarts += Cell.bStart ? 1 : 0;
-			NumEnds += Cell.bEnd ? 1 : 0;
-			bAnyFloor |= IsWalkableKind((uint8)Cell.Kind);
+			for (FPlanCell& Cell : Row)
+			{
+				if (Floor == 0 && Cell.Kind == ERoomTile::Hole)
+				{
+					Cell.Kind = ERoomTile::Room;   // There is nothing under the ground floor to drop to.
+				}
+				NumStarts += Cell.bStart ? 1 : 0;
+				NumEnds += Cell.bEnd ? 1 : 0;
+				bAnyFloor |= IsWalkableKind((uint8)Cell.Kind);
+			}
+		}
+		if (!bAnyFloor)
+		{
+			Error = Named(Floor, TEXT("The floor plan has no floor. Use . for floor tiles."));
+			return false;
 		}
 	}
 	if (NumStarts > 1 || NumEnds > 1)
 	{
-		Error = FString::Printf(TEXT("There is more than one %s in the floor plan. Only one is allowed."), NumStarts > 1 ? TEXT("S (start)") : TEXT("X (end)"));
-		return false;
-	}
-	if (!bAnyFloor)
-	{
-		Error = TEXT("The floor plan has no floor. Use . for floor tiles.");
+		Error = FString::Printf(TEXT("There is more than one %s in the floor plan. Only one is allowed%s."), NumStarts > 1 ? TEXT("S (start)") : TEXT("X (end)"),
+			NumFloors > 1 ? TEXT(", counting every floor") : TEXT(""));
 		return false;
 	}
 
+	bUpperFloor = false;
 	Initialize(NewWidth, NewHeight);
+	PlanOrigin = Origins[0];
+	ApplyPlanRows(Floors[0]);
+	for (int32 Floor = 1; Floor < NumFloors; ++Floor)
+	{
+		URoomLayout* Upper = NewObject<URoomLayout>(this);
+		Upper->bUpperFloor = true;
+		Upper->Initialize(NewWidth, NewHeight);
+		Upper->PlanOrigin = Origins[Floor];
+		Upper->ApplyPlanRows(Floors[Floor]);
+		UpperFloors.Add(Upper);
+		// A start or an end drawn upstairs replaces the one the ground floor chose for itself.
+		if (Upper->IsWalkable(Upper->StartTile))
+		{
+			StartTile = Upper->StartTile;
+			StartFloor = Floor;
+		}
+		if (Upper->IsWalkable(Upper->EndTile))
+		{
+			EndTile = Upper->EndTile;
+			EndFloor = Floor;
+		}
+	}
+
+	// Stairs need floor to step on at the bottom and floor to step off onto at the top.
+	for (int32 Floor = 0; Floor + 1 < NumFloors; ++Floor)
+	{
+		const URoomLayout* Plan = GetFloor(Floor);
+		const URoomLayout* Above = GetFloor(Floor + 1);
+		for (const FRoomStairs& Flight : Plan->GetStairs())
+		{
+			const FString Cell = Plan->GetCellName(Flight.Foot);
+			const FString Where = FString::Printf(TEXT("The stairs on floor %d%s"), Floor + 1, Cell.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" starting at cell %s"), *Cell));
+			if (!Above->IsWalkable(Flight.Landing()))
+			{
+				Warnings.Add(FString::Printf(TEXT("%s have no floor to step off onto at the top. Floor %d needs floor in the cell just past the last arrow."), *Where, Floor + 2));
+			}
+			const FIntPoint Before = Flight.Foot - Flight.Direction;
+			if (!Plan->IsWalkable(Before) || IsStairs(Plan->GetTile(Before)))
+			{
+				Warnings.Add(FString::Printf(TEXT("%s have no floor to step on from at the bottom. Put floor in the cell just before the first arrow."), *Where));
+			}
+		}
+	}
+	PlanWarnings = Warnings;
+	++Revision;
+	return true;
+}
+
+void URoomLayout::ApplyPlanRows(const TArray<TArray<FPlanCell>>& Rows)
+{
+	const int32 NewWidth = Width;
+	const int32 NewHeight = Height;
 	TArray<FIntPoint> MarkerTiles;
 	for (int32 Line = 0; Line < NewWidth; ++Line)
 	{
@@ -1259,7 +1681,6 @@ bool URoomLayout::FromFloorPlanText(const FString& Text, FString& Error)
 	}
 
 	FinishLayout();
-	return true;
 }
 
 FString URoomLayout::ToFloorPlanText() const
@@ -1277,13 +1698,18 @@ FString URoomLayout::ToFloorPlanText() const
 			case ERoomTile::Corridor: Character = TEXT(':'); break;
 			case ERoomTile::Door:     Character = TEXT('D'); break;
 			case ERoomTile::Window:   Character = TEXT('W'); break;
+			case ERoomTile::Hole:     Character = TEXT('O'); break;
+			case ERoomTile::StairsPlusX:  Character = TEXT('^'); break;
+			case ERoomTile::StairsMinusX: Character = TEXT('v'); break;
+			case ERoomTile::StairsPlusY:  Character = TEXT('>'); break;
+			case ERoomTile::StairsMinusY: Character = TEXT('<'); break;
 			default: break;
 			}
-			if (FIntPoint(X, Y) == StartTile)
+			if (FIntPoint(X, Y) == StartTile && (bUpperFloor || StartFloor == 0))
 			{
 				Character = TEXT('S');
 			}
-			else if (FIntPoint(X, Y) == EndTile)
+			else if (FIntPoint(X, Y) == EndTile && (bUpperFloor || EndFloor == 0))
 			{
 				Character = TEXT('X');
 			}
@@ -1291,19 +1717,38 @@ FString URoomLayout::ToFloorPlanText() const
 		}
 		Text.AppendChar(TEXT('\n'));
 	}
+	for (const URoomLayout* Upper : UpperFloors)
+	{
+		Text += TEXT("FLOOR\n") + Upper->ToFloorPlanText();
+	}
 	return Text;
 }
 
 FString URoomLayout::ToFloorPlanCsv() const
 {
+	const FIntPoint None(-1, -1);
+	FString Text;
+	for (int32 Floor = 0; Floor < GetNumFloors(); ++Floor)
+	{
+		if (Floor > 0)
+		{
+			Text += FString::Printf(TEXT("FLOOR %d\n"), Floor + 1);
+		}
+		Text += GetFloor(Floor)->FloorToCsv(StartFloor == Floor ? StartTile : None, EndFloor == Floor ? EndTile : None);
+	}
+	return Text;
+}
+
+FString URoomLayout::FloorToCsv(FIntPoint Start, FIntPoint End) const
+{
 	TMap<FIntPoint, FString> Markers;
 	// A pickup, enemy or teleporter on the end tile is kept: the end is only a guess unless it was drawn.
-	Markers.Add(EndTile, TEXT("X"));
+	Markers.Add(End, TEXT("X"));
 	for (const FRoomSpawnPoint& Point : SpawnPoints)
 	{
 		Markers.Add(Point.Tile, FString::Printf(TEXT("%s%d"), Point.Kind == ERoomSpawnKind::Pickup ? TEXT("P") : Point.Kind == ERoomSpawnKind::Enemy ? TEXT("E") : TEXT("T"), Point.Number));
 	}
-	Markers.Add(StartTile, TEXT("S"));
+	Markers.Add(Start, TEXT("S"));
 
 	FString Text;
 	for (int32 X = Width - 1; X >= 0; --X)
@@ -1326,6 +1771,11 @@ FString URoomLayout::ToFloorPlanCsv() const
 			case ERoomTile::Corridor: Text.AppendChar(TEXT(':')); break;
 			case ERoomTile::Door:     Text.AppendChar(TEXT('D')); break;
 			case ERoomTile::Window:   Text.AppendChar(TEXT('W')); break;
+			case ERoomTile::Hole:     Text.AppendChar(TEXT('O')); break;
+			case ERoomTile::StairsPlusX:  Text.AppendChar(TEXT('^')); break;
+			case ERoomTile::StairsMinusX: Text.AppendChar(TEXT('v')); break;
+			case ERoomTile::StairsPlusY:  Text.AppendChar(TEXT('>')); break;
+			case ERoomTile::StairsMinusY: Text.AppendChar(TEXT('<')); break;
 			default:
 				// Only the walls are written, which leaves the sheet easy to read.
 				if (IsWall(Tile))
@@ -1535,7 +1985,23 @@ TArray<FBox2D> URoomLayout::GetThinWallBoxes(float Thickness) const
 
 TArray<FRoomRect> URoomLayout::GetRoofRects() const
 {
+	return MergeIntoRects([this](FIntPoint Tile) { return IsWalkable(Tile) || IsWall(Tile) || GetTile(Tile) == ERoomTile::Window || GetTile(Tile) == ERoomTile::Hole; });
+}
+
+TArray<FRoomRect> URoomLayout::GetSlabRects() const
+{
 	return MergeIntoRects([this](FIntPoint Tile) { return IsWalkable(Tile) || IsWall(Tile) || GetTile(Tile) == ERoomTile::Window; });
+}
+
+TArray<FRoomRect> URoomLayout::GetOpenRoofRects(const URoomLayout* Above) const
+{
+	return MergeIntoRects([this, Above](FIntPoint Tile)
+	{
+		const ERoomTile Kind = GetTile(Tile);
+		const bool bNeedsRoof = IsWalkable(Tile) || IsWall(Tile) || Kind == ERoomTile::Window || Kind == ERoomTile::Hole;
+		// Solid and not a wall means the floor above has nothing here at all.
+		return bNeedsRoof && (!Above || (Above->GetTile(Tile) == ERoomTile::Solid && !Above->IsWall(Tile)));
+	});
 }
 
 TArray<FIntPoint> URoomLayout::GetLightTiles(int32 Spacing) const

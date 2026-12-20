@@ -50,11 +50,69 @@ public:
 
 	/** True for room floor, corridor floor and doorways. */
 	UFUNCTION(BlueprintPure, Category = "Rooms")
-	bool IsWalkable(FIntPoint Tile) const { const ERoomTile Kind = GetTile(Tile); return Kind != ERoomTile::Solid && Kind != ERoomTile::Window; }
+	bool IsWalkable(FIntPoint Tile) const { const ERoomTile Kind = GetTile(Tile); return Kind != ERoomTile::Solid && Kind != ERoomTile::Window && Kind != ERoomTile::Hole; }
 
 	/** True for a solid tile that touches a walkable one, which is where a wall is built. Windows are not counted. */
 	UFUNCTION(BlueprintPure, Category = "Rooms")
 	bool IsWall(FIntPoint Tile) const;
+
+	// -------------------------------------------------------------- Floors
+	/**
+	 * How many floors the level has, one above another. A floor plan with a row that says FLOOR has more than one:
+	 * what is drawn under that row is the next floor up. Everything else in this class describes one floor.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	int32 GetNumFloors() const { return 1 + UpperFloors.Num(); }
+
+	/** The plan of one floor. 0 is the ground floor, which is this layout itself. Nothing if there is no such floor. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	URoomLayout* GetFloor(int32 Floor) const;
+
+	/** The floor the start tile is on. 0 is the ground floor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floors")
+	int32 StartFloor = 0;
+
+	/** The floor the end tile is on. 0 is the ground floor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rooms|Floors")
+	int32 EndFloor = 0;
+
+	/** True if the start tile is somewhere a player can stand, on the floor it is said to be on. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	bool HasStart() const;
+
+	/** True if the end tile is somewhere a player can stand, on the floor it is said to be on. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	bool HasEnd() const;
+
+	/** True for any of the four kinds of stairs. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	static bool IsStairs(ERoomTile Kind) { return Kind >= ERoomTile::StairsPlusX && Kind <= ERoomTile::StairsMinusY; }
+
+	/** One tile's step uphill for a kind of stairs. Zero for anything else. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	static FIntPoint GetStairsDirection(ERoomTile Kind);
+
+	/** The flights of stairs that climb from this floor to the next one up. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	const TArray<FRoomStairs>& GetStairs() const { return Stairs; }
+
+	/**
+	 * Can every bit of floor on every floor be reached from the start, by walking, climbing stairs
+	 * and dropping through holes? With one floor this is the same as Is Fully Connected.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	bool IsWholeLevelReachable() const;
+
+	/**
+	 * Things about the last floor plan read that will not work as drawn, but did not stop it being used:
+	 * stairs that end in a wall, stairs on the top floor, and so on. Empty if there are none.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	const TArray<FString>& GetPlanWarnings() const { return PlanWarnings; }
+
+	/** How a spreadsheet names the cell a tile was drawn in, such as D7. Empty if the plan was not a spreadsheet. */
+	UFUNCTION(BlueprintPure, Category = "Rooms|Floors")
+	FString GetCellName(FIntPoint Tile) const;
 
 	// --------------------------------------------------------------- Rooms
 
@@ -234,6 +292,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Rooms")
 	TArray<FRoomRect> GetRoofRects() const;
 
+	/** Everything an upper floor's slab has to cover: the floor and the walls, but not the holes. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	TArray<FRoomRect> GetSlabRects() const;
+
+	/** The part of this floor's roof that the floor above does not already cover with its own slab, walls or holes. */
+	UFUNCTION(BlueprintPure, Category = "Rooms")
+	TArray<FRoomRect> GetOpenRoofRects(const URoomLayout* Above) const;
+
 	/** Good places for ceiling lights: the middle of each room, and spots along the corridors about Spacing tiles apart. */
 	UFUNCTION(BlueprintPure, Category = "Rooms")
 	TArray<FIntPoint> GetLightTiles(int32 Spacing = 6) const;
@@ -241,6 +307,7 @@ public:
 private:
 	int32 TileIndex(int32 X, int32 Y) const { return Y * Width + X; }
 	void RebuildDoorways();
+	void RebuildStairs();
 	/** Group touching tiles of one kind (doors or windows) into openings. */
 	void FindOpenings(ERoomTile Kind, TArray<FRoomDoorway>& OutOpenings) const;
 
@@ -258,7 +325,18 @@ private:
 	/** Turn what is written in one cell into a tile. Returns false if it is not a floor plan symbol. */
 	static bool ParsePlanCell(const FString& Token, FPlanCell& OutCell);
 	/** Read a spreadsheet into a grid of cells: [line][column]. Cells with nothing in them come back as solid. */
-	static bool ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& OutRows, FString& Error);
+	/**
+	 * @param FirstLine  The sheet line this text starts on, so mistakes are reported with the right cell name.
+	 * @param Forced     Lines (X) and columns (Y) to read instead of the plan's own edges, so floors line up.
+	 * @param OutRange   The plan's own edges: lines in X, columns in Y, both ends included.
+	 */
+	static bool ReadCsvPlan(const FString& Text, TArray<TArray<FPlanCell>>& OutRows, FString& Error, int32 FirstLine = 0, const FIntRect* Forced = nullptr, FIntRect* OutRange = nullptr);
+	/** True for a line of a plan that says FLOOR and nothing else: what follows is the next floor up. */
+	static bool IsFloorMarkerLine(const FString& Line);
+	/** Fill this floor from a grid of cells that has already been checked, and finish it. */
+	void ApplyPlanRows(const TArray<TArray<FPlanCell>>& Rows);
+	/** One floor of To Floor Plan Csv. */
+	FString FloorToCsv(FIntPoint Start, FIntPoint End) const;
 	static bool ReadTextPlan(const FString& Text, TArray<TArray<FPlanCell>>& OutRows, FString& Error);
 	static bool IsSpreadsheetText(const FString& Text, TCHAR& OutDelimiter);
 	/** Find rooms in a layout that has none listed, by grouping touching room tiles. */
@@ -292,6 +370,19 @@ private:
 	UPROPERTY()
 	TArray<FRoomSpawnPoint> SpawnPoints;
 
+	UPROPERTY()
+	TArray<FRoomStairs> Stairs;
+	UPROPERTY()
+	TArray<FString> PlanWarnings;
+	/** The sheet line (X) and column (Y) of the plan's top left cell, or -1 if it was not a spreadsheet. */
+	UPROPERTY()
+	FIntPoint PlanOrigin = FIntPoint(-1, -1);
+	/** The floors above this one, lowest first. Only the ground floor's layout has any. */
+	UPROPERTY()
+	TArray<TObjectPtr<URoomLayout>> UpperFloors;
+	/** True for a layout that is one of another layout's upper floors. It never chooses a start or an end for itself. */
+	UPROPERTY()
+	bool bUpperFloor = false;
 	/** Door positions already used on each side of each room, so corridors share them: X = room * 4 + side, Y = position. */
 	TArray<FIntPoint> UsedDoorSlots;
 
