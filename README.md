@@ -375,7 +375,7 @@ The quickest door needs no Blueprint at all: **Maze Door** is a steel door in a 
 *The ready-made Maze Door, shut and open. The pane uses a glass material set on the door.*
 
 1. Select the Room Level and set **Door Class** to **Maze Door**. Every doorway gets one, laid out to fit however wide the doorway is.
-2. To change it, make a Blueprint Class with **Maze Door** as its parent and use that as the Door Class instead. In its Class Defaults, under **Door**, set the colours, the window's size and height, which side the hinges are on, and **Opening**: Swing, Slide Sideways or Slide Up.
+2. To change it, make a Blueprint Class with **Maze Door** as its parent and use that as the Door Class instead. In its Class Defaults, under **Door**, set the colours, the window's size and height, which side the hinges are on, **Opening** (Swing, Slide Sideways or Slide Up) and **Leaves**: Single, Double, or Double If Wide for a pair of doors in wide doorways only.
 3. For glass in the window, set **Glass Material** to a translucent material of your own. With none, the window is an open hole that still stops the player.
 4. Set **Key Id** to match your key, as in step 2 below.
 

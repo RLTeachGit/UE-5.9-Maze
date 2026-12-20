@@ -30,6 +30,18 @@ enum class EMazeDoorOpening : uint8
 	Custom UMETA(DisplayName = "Custom (set up the Mover yourself)")
 };
 
+/** Whether a Maze Door is one door or a pair. */
+UENUM(BlueprintType)
+enum class EMazeDoorLeaves : uint8
+{
+	/** One door across the whole doorway. */
+	Single,
+	/** A pair of doors that meet in the middle. */
+	Double,
+	/** A pair in a wide doorway, one door in a narrow one. See Double From Width. */
+	DoubleIfWide UMETA(DisplayName = "Double If Wide")
+};
+
 /**
  * A ready-made door: a painted steel door in a frame, with a glass window, a handle and hinges.
  * It is a Maze Lock, so it stays shut until the right key is used, then swings open by itself.
@@ -109,13 +121,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
 	FLinearColor MetalColor = FLinearColor(0.22f, 0.22f, 0.24f);
 
+	/** One door, or a pair that meet in the middle. A pair swings from both sides, or slides apart. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
+	EMazeDoorLeaves Leaves = EMazeDoorLeaves::Single;
+
+	/** With Double If Wide: the doorway width from which the door becomes a pair. 150 gives a pair in a doorway two tiles wide. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look", meta = (EditCondition = "Leaves == EMazeDoorLeaves::DoubleIfWide", ClampMin = "40"))
+	float DoubleFromWidth = 150.f;
+
 	/** How the door opens: swinging on its hinges, or sliding sideways or upwards. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
 	EMazeDoorOpening Opening = EMazeDoorOpening::Swing;
 
 	/**
 	 * Put the hinges on the left, as seen from inside the room. Off puts them on the right. The handle goes on the other side.
-	 * A door that slides sideways slides towards this side.
+	 * A door that slides sideways slides towards this side. A pair of doors ignores this: each is hinged on its own side.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
 	bool bHingeOnLeft = true;
@@ -142,7 +162,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Door")
 	void RebuildDoor();
 
-	/** The part that swings: the door itself, without its frame. */
+	/** True if it is a pair of doors at the size it is now. */
+	UFUNCTION(BlueprintPure, Category = "Door")
+	bool IsDouble() const;
+
+	/** The second door of a pair: the one on the right, as seen from inside the room. It has no parts when the door is single. */
+	UFUNCTION(BlueprintPure, Category = "Door")
+	USceneComponent* GetSecondLeaf() const { return SecondLeaf; }
+
+	/** Opens and closes the second door of a pair. */
+	UFUNCTION(BlueprintPure, Category = "Door")
+	UMazeDoorMoverComponent* GetSecondMover() const { return SecondMover; }
+
+	/** The part that swings: the door itself, without its frame. Of a pair, the one on the left as seen from inside the room. */
 	UFUNCTION(BlueprintPure, Category = "Door")
 	USceneComponent* GetLeaf() const { return Leaf; }
 
@@ -179,6 +211,23 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
 	TObjectPtr<UMazeDoorMoverComponent> Mover;
+
+	// ---- The second door of a pair. These have no parts when the door is single.
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
+	TObjectPtr<USceneComponent> SecondLeaf;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
+	TObjectPtr<UInstancedStaticMeshComponent> SecondLeafParts;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
+	TObjectPtr<UInstancedStaticMeshComponent> SecondMetalParts;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
+	TObjectPtr<UStaticMeshComponent> SecondGlass;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")
+	TObjectPtr<UMazeDoorMoverComponent> SecondMover;
 
 private:
 	UPROPERTY()

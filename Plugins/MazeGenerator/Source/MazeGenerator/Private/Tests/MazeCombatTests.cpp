@@ -605,6 +605,7 @@ bool FMazeReadyMadeDoorTest::RunTest(const FString&)
 
 	// It is a lock: unlocking swings the door, with nothing wired up.
 	Door->GetMover()->Duration = 0.f;
+	Door->GetSecondMover()->Duration = 0.f;
 	TestTrue(TEXT("starts locked and shut"), Door->IsLocked() && Door->GetMover()->IsClosed());
 	Door->ForceUnlock();
 	TestTrue(TEXT("unlocking opens it"), Door->GetMover()->IsOpen());
@@ -676,6 +677,71 @@ bool FMazeReadyMadeDoorTest::RunTest(const FString&)
 	Door->RebuildDoor();
 	TestTrue(TEXT("swing puts it back"), Door->GetMover()->Mode == EMazeDoorMode::Rotate && Door->GetMover()->Axis == EMazeDoorAxis::Z && Parts(TEXT("HingeParts"))->GetInstanceCount() == 4);
 	TestEqual(TEXT("and the lever handle"), Parts(TEXT("MetalParts"))->GetInstanceCount(), 4);
+
+	// A pair of doors: two doors meeting in the middle, each hinged on its own side.
+	TestTrue(TEXT("one door has no second door"), !Door->IsDouble() && Parts(TEXT("SecondLeafParts"))->GetInstanceCount() == 0 && Parts(TEXT("SecondMetalParts"))->GetInstanceCount() == 0);
+	UStaticMeshComponent* SecondGlass = FindObject<UStaticMeshComponent>(Door, TEXT("SecondGlass"));
+	TestTrue(TEXT("nor a second pane to bump into"), SecondGlass && !SecondGlass->IsVisible() && SecondGlass->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Door->bGlassBlocks = true;
+	Door->WindowWidth = 30.f;
+	Door->WindowHeight = 45.f;
+	Door->FrameWidth = 5.f;
+	Door->Leaves = EMazeDoorLeaves::Double;
+	Door->SetOpeningSize(FVector(25.0, 200.0, 220.0));
+	TestTrue(TEXT("is a pair"), Door->IsDouble());
+	TestEqual(TEXT("hinges on both posts"), Parts(TEXT("HingeParts"))->GetInstanceCount(), 8);
+	TestEqual(TEXT("the second door has its panels and trim"), Parts(TEXT("SecondLeafParts"))->GetInstanceCount(), 8);
+	TestEqual(TEXT("and its own handle"), Parts(TEXT("SecondMetalParts"))->GetInstanceCount(), 4);
+	FBox First = BoxOf(Parts(TEXT("LeafParts")));
+	FBox Second = BoxOf(Parts(TEXT("SecondLeafParts")));
+	TestTrue(TEXT("they share the doorway and meet in the middle"), FMath::IsNearlyEqual(First.Min.Y, -95.0, 0.1) && First.Max.Y < 0.0 && First.Max.Y > -1.0
+		&& Second.Min.Y > 0.0 && Second.Min.Y < 1.0 && FMath::IsNearlyEqual(Second.Max.Y, 95.0, 0.1));
+	FBox SecondPane = BoxOf(SecondGlass);
+	TestTrue(TEXT("each has its window in its own middle"), FMath::IsNearlyEqual(BoxOf(Glass).GetCenter().Y, First.GetCenter().Y, 0.5) && FMath::IsNearlyEqual(SecondPane.GetCenter().Y, Second.GetCenter().Y, 0.5)
+		&& SecondGlass->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("handles face each other across the middle"), BoxOf(Parts(TEXT("MetalParts"))).GetCenter().Y < 0.0 && FMath::Abs(BoxOf(Parts(TEXT("MetalParts"))).Max.Y) < 1.0);
+	TestTrue(TEXT("hinged on the outside edges"), Door->GetMover()->Hinge == EMazeDoorSide::Left && Door->GetSecondMover()->Hinge == EMazeDoorSide::Right
+		&& Door->GetSecondMover()->GetDoor() == Door->GetSecondLeaf());
+
+	// Both open together, away from whoever opened them, and shut together.
+	Door->GetMover()->bOpenAwayFromOpener = true;
+	Door->ForceUnlock(Inside);
+	TestTrue(TEXT("both doors open"), Door->GetMover()->IsOpen() && Door->GetSecondMover()->IsOpen());
+	First = BoxOf(Parts(TEXT("LeafParts")));
+	Second = BoxOf(Parts(TEXT("SecondLeafParts")));
+	TestTrue(TEXT("both swing away from the opener, each round its own post"), First.GetCenter().X > 20.0 && Second.GetCenter().X > 20.0 && First.GetCenter().Y < -80.0 && Second.GetCenter().Y > 80.0);
+	Door->Relock();
+	TestTrue(TEXT("both shut"), Door->GetMover()->IsClosed() && Door->GetSecondMover()->IsClosed());
+	Door->ForceUnlock(Outside);
+	TestTrue(TEXT("and the other way from the other side"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X < -20.0 && BoxOf(Parts(TEXT("SecondLeafParts"))).GetCenter().X < -20.0);
+	Door->Relock();
+
+	// A sliding pair slides apart, or up together.
+	Door->Opening = EMazeDoorOpening::SlideSideways;
+	Door->RebuildDoor();
+	TestTrue(TEXT("a sliding pair has no hinges, and a pull each"), Parts(TEXT("HingeParts"))->GetInstanceCount() == 0 && Parts(TEXT("SecondMetalParts"))->GetInstanceCount() == 7);
+	Door->ForceUnlock(Inside);
+	First = BoxOf(Parts(TEXT("LeafParts")));
+	Second = BoxOf(Parts(TEXT("SecondLeafParts")));
+	TestTrue(TEXT("they slide apart, clear of the doorway"), First.Max.Y <= -95.0 + 0.1 && Second.Min.Y >= 95.0 - 0.1);
+	Door->Relock();
+	Door->Opening = EMazeDoorOpening::SlideUp;
+	Door->RebuildDoor();
+	Door->ForceUnlock(Inside);
+	TestTrue(TEXT("or up together"), BoxOf(Parts(TEXT("LeafParts"))).Min.Z > 200.0 && BoxOf(Parts(TEXT("SecondLeafParts"))).Min.Z > 200.0);
+	Door->Relock();
+
+	// Double If Wide: a pair in a wide doorway, one door in a narrow one.
+	Door->Opening = EMazeDoorOpening::Swing;
+	Door->Leaves = EMazeDoorLeaves::DoubleIfWide;
+	Door->SetOpeningSize(FVector(25.0, 100.0, 220.0));
+	TestTrue(TEXT("narrow: one door"), !Door->IsDouble() && Parts(TEXT("SecondLeafParts"))->GetInstanceCount() == 0 && Parts(TEXT("HingeParts"))->GetInstanceCount() == 4
+		&& FMath::IsNearlyEqual(BoxOf(Parts(TEXT("LeafParts"))).GetSize().Y, 90.0, 0.1));
+	Door->SetOpeningSize(FVector(25.0, 200.0, 220.0));
+	TestTrue(TEXT("wide: a pair"), Door->IsDouble() && Parts(TEXT("SecondLeafParts"))->GetInstanceCount() == 8);
+	Door->Leaves = EMazeDoorLeaves::Single;
+	Door->RebuildDoor();
+	TestTrue(TEXT("back to one door across the whole doorway"), !Door->IsDouble() && FMath::IsNearlyEqual(BoxOf(Parts(TEXT("LeafParts"))).GetSize().Y, 190.0, 0.1));
 	return true;
 }
 
