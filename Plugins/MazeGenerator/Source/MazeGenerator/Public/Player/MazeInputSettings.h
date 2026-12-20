@@ -11,6 +11,20 @@
 #include "MazeInputSettings.generated.h"
 
 /** How the Maze Character's view answers the mouse and a gamepad or joystick. */
+/** How the game is seen. Every view uses the same character, keys and health; only the camera and how it walks change. */
+UENUM(BlueprintType)
+enum class EMazeView : uint8
+{
+	/** Through the player's eyes. The mouse looks around. */
+	FirstPerson UMETA(DisplayName = "First Person"),
+	/** From behind the player. The mouse swings the camera round; the player turns to the way it walks. */
+	ThirdPerson UMETA(DisplayName = "Third Person"),
+	/** Straight down from above. W walks up the screen; Q and E turn the view. */
+	TopDown UMETA(DisplayName = "Top Down"),
+	/** From above and to one side, at an angle. W walks up the screen; Q and E turn the view. */
+	Isometric UMETA(DisplayName = "Isometric"),
+};
+
 USTRUCT(BlueprintType)
 struct MAZEGENERATOR_API FMazeLookSettings
 {
@@ -53,7 +67,7 @@ struct MAZEGENERATOR_API FMazeLookSettings
 };
 
 /**
- * Look settings for every Maze Character in the project.
+ * Look and view settings for every Maze Character in the project.
  * Change them in Project Settings > Plugins > Maze Generator; no Blueprint is needed.
  */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Maze Generator"))
@@ -64,6 +78,10 @@ class MAZEGENERATOR_API UMazeInputSettings : public UDeveloperSettings
 public:
 	UPROPERTY(EditAnywhere, Config, Category = "Look", meta = (ShowOnlyInnerProperties))
 	FMazeLookSettings Look;
+
+	/** How every Maze Character in the project sees the game when it starts, unless it has its own View. */
+	UPROPERTY(EditAnywhere, Config, Category = "View")
+	EMazeView View = EMazeView::FirstPerson;
 
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 };

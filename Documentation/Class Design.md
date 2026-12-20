@@ -1,6 +1,6 @@
 # Class design: how the plugins are put together, and why
 
-This document is for anyone who wants to learn structured, object-oriented design from a working example. It goes through every class in the two plugins, shows how they fit together, and explains **why** each part is built the way it is.
+This document is for anyone who wants to learn structured, object-oriented design from a working example. It goes through every class in the three plugins, shows how they fit together, and explains **why** each part is built the way it is.
 
 You do not need to read C++ to follow it. Every class here is one you can see and use in the Unreal editor, and each idea is tied to something you can try in a Blueprint.
 
@@ -14,6 +14,8 @@ You do not need to read C++ to follow it. Every class here is one you can see an
 - [6. The player's screen and settings](#6-the-players-screen-and-settings)
 - [7. Player Tracker: a plugin that knows nothing about mazes](#7-player-tracker-a-plugin-that-knows-nothing-about-mazes)
 - [8. How two plugins talk without knowing each other](#8-how-two-plugins-talk-without-knowing-each-other)
+- [9. Hunters: senses and a mind, as parts](#9-hunters-senses-and-a-mind-as-parts)
+- [10. Seeing the player: four views, one character](#10-seeing-the-player-four-views-one-character)
 - [Every class at a glance](#every-class-at-a-glance)
 - [Design rules to take away](#design-rules-to-take-away)
 
@@ -28,14 +30,15 @@ The same handful of ideas appear again and again in the code. Once you can spot 
 | **Swap the rule, keep the rest** | Put a rule that might change behind a base class, so a new rule is a new child class. | Maze Algorithm, Room Layout Generator, Player Tracker Store. |
 | **Tell, don't ask** | An object tells another what it is doing to it, instead of the other asking what kind of thing it is. | An enemy tells the player "take a hit of 300". The player never asks "what kind of enemy are you?" |
 | **Is-a (inheritance)** | A child class is a special kind of its parent and can be used wherever the parent can. | A Maze Key is a Maze Pickup. A Lock Sequence is a Maze Lock. |
-| **Has-a (composition)** | Give an object a part that does a job, instead of making it inherit that job. | A player has a Key Ring. |
+| **Has-a (composition)** | Give an object a part that does a job, instead of making it inherit that job. | A player has a Key Ring. A hunter has Senses and a Seeker. |
+| **Same code, different data** | Make things differ by the numbers they are given, not by writing a class for each. | Dim, Average and Cunning hunters are one class with three profiles. First person and isometric are one character with a different View. |
 | **Announce, don't call** | When something happens, announce it and let anyone interested listen. | Every "On ..." event: On Unlocked, On Picked Up, On Health Changed. |
 | **Sensible defaults, overridable** | The base class does something reasonable, and a child changes only what it needs. | Defend returns the Defence setting unless you override it. |
 | **Depend on little** | The less one part knows about another, the easier each is to change and reuse. | The Player Tracker has never heard of a maze. |
 
 ## The big picture
 
-There are two plugins. **Maze Generator** builds levels and fills them. **Player Tracker** records a play session and replays it. Neither needs the other.
+There are three plugins. **Maze Generator** builds levels and fills them. **Player Tracker** records a play session and replays it. **Hunter** gives enemies senses and finds their way to the player. None of them needs another.
 
 ```mermaid
 flowchart TB
@@ -62,10 +65,18 @@ flowchart TB
     Rec --> Store
     Store --> Play
     Rec --> Play
+    subgraph HU["Hunter plugin"]
+        direction TB
+        Grid["Where to walk<br/>grid, A*"]
+        Senses["Noticing<br/>senses, noises, targets"]
+        Seeker["Hunting<br/>seeker, profiles"]
+    end
     Play -. "a tag and a function name,<br/>nothing more" .-> Rooms
+    Senses --> Seeker
+    Seeker --> Grid
 ```
 
-Read the arrows as "uses". Notice how few there are between the groups, and that only one dotted line joins the two plugins. That is deliberate: see [section 8](#8-how-two-plugins-talk-without-knowing-each-other).
+Read the arrows as "uses". Notice how few there are between the groups, and that only one dotted line joins two plugins. That is deliberate: see [section 8](#8-how-two-plugins-talk-without-knowing-each-other). The Hunter plugin has no line to the others at all: Maze Generator reaches it by two names only, as [section 9](#9-hunters-senses-and-a-mind-as-parts) explains.
 
 ## 1. Mazes: data, rules and display kept apart
 
@@ -443,7 +454,7 @@ classDiagram
     class MazeCharacter
     class MazeInputSettings {
         <<project settings>>
-        Look settings
+        Look settings, View
     }
     class MazeMapWidget {
         draws walls, player, markers
@@ -462,7 +473,7 @@ classDiagram
 | Class | Its one job |
 |---|---|
 | **Maze Game Mode** | Starts the game: gives the player a character, puts them at the start, and shows your screen widget. |
-| **Maze Input Settings** | Holds the look settings for the whole project, in Project Settings. |
+| **Maze Input Settings** | Holds the look settings and the starting view for the whole project, in Project Settings. |
 | **Maze Map Widget** | Draws the overhead map. |
 | **Maze Map Data** | Keeps a layout for the map when the level has been baked and the grid is gone. |
 
@@ -617,6 +628,174 @@ sequenceDiagram
 
 **The cost is that nothing checks the spelling.** A tag and a function name are matched as text, so a typing mistake fails quietly. That is the trade: looser coupling in exchange for less checking. It is worth it between two plugins that must stay independent, and usually not worth it inside one.
 
+## 9. Hunters: senses and a mind, as parts
+
+The Hunter plugin turns any Character into something that hunts the player. It is the third self-contained plugin: it knows nothing of mazes or of the tracker.
+
+```mermaid
+classDiagram
+    class MazeEnemy {
+        any Character will do
+    }
+    class HunterSensesComponent {
+        <<component>>
+        sight, hearing, touch
+        On Target Seen, On Noise Heard
+    }
+    class HunterSeekerComponent {
+        <<component>>
+        decides and walks
+        state and thought
+        On State Changed, On Caught
+    }
+    class HunterProfile {
+        <<data asset>>
+        route and behaviour numbers
+        Dim, Average, Cunning
+    }
+    class HunterTargetComponent {
+        <<component>>
+        on the player
+        visibility, footsteps
+    }
+    class HunterSensing {
+        <<world subsystem>>
+        carries noises to every ear
+    }
+    class HunterGrid {
+        <<world subsystem>>
+        where a character can walk
+        FindPath(), Rebuild()
+    }
+    class HunterPathFinder {
+        A* with one hunter's costs
+    }
+    MazeEnemy o-- HunterSensesComponent : has
+    MazeEnemy o-- HunterSeekerComponent : has
+    HunterSeekerComponent ..> HunterSensesComponent : listens to
+    HunterSeekerComponent o-- HunterProfile : uses
+    HunterSeekerComponent ..> HunterGrid : asks for routes
+    HunterGrid ..> HunterPathFinder : plans with
+    HunterTargetComponent ..> HunterSensing : reports noises
+    HunterSensing ..> HunterSensesComponent : tells every one
+```
+
+| Class | Its one job |
+|---|---|
+| **Hunter Senses** | Notices targets: sees, hears and feels them, and says so with events. Knows nothing about moving. |
+| **Hunter Seeker** | Decides what to do about what the senses noticed, and walks there. |
+| **Hunter Profile** | Plain data: how clever a hunter is. Many hunters share one. |
+| **Hunter Target** | Goes on the player: says how visible it is and makes its footsteps heard. |
+| **Hunter Sensing** | Carries each noise to everything with ears, and keeps the list of targets. |
+| **Hunter Grid** | Works out where a character can walk, by looking at the level itself. |
+| **Hunter Path Finder** | A*: the cheapest route for one hunter, with that hunter's idea of cheap. |
+
+### What happens when the player makes a noise
+
+```mermaid
+sequenceDiagram
+    participant T as Hunter Target (player)
+    participant N as Hunter Sensing
+    participant S as Hunter Senses (a hunter)
+    participant K as Hunter Seeker (same hunter)
+    participant G as Hunter Grid
+    T->>N: Report Noise(footsteps, here, loudness 1)
+    N->>S: here is a noise
+    S->>S: near enough? walls in the way?
+    S-->>K: On Noise Heard
+    K->>K: thinks "I heard footsteps over there."
+    K->>G: Find Path, with my profile's costs
+    G-->>K: a route
+    K->>K: walks it
+```
+
+### Why it is built this way
+
+**Parts, not a family tree.** A hunter is not a new kind of enemy: it is an enemy that *has* senses and *has* a seeker. So a Maze Enemy, a guard you wrote yourself or a plain Character can all become hunters, without changing what they are. The parts are also useful apart: a security camera can have senses and no seeker, and fire an alarm when it sees the player; a patrolling guard can have a seeker you send about, and no senses.
+
+**The noise tells, the ear decides.** Footsteps, a slammed door or a dropped coin all just report a noise: where, how loud, what it was. Each hunter's senses decide whether *they* heard it, from the distance, the walls in between and their own hearing. A door never needs to know about guards, and a new kind of hunter never needs every noise maker changed. It is *tell, don't ask* again, the same idea as enemies telling the player what they do.
+
+**The target says how it can be seen.** A cloak, darkness or crouching lowers the player's Visibility on their Hunter Target. Hunters ask for one number; they never need to know about cloaks.
+
+**Cleverness is data.** Dim, Average and Cunning are not three classes. They are one Hunter Seeker given three Hunter Profiles. Everything that makes routes differ comes down to one question A* asks at every step: *what does this step cost this hunter?* A hunter with its own taste makes some areas dearer; a flanker makes the routes of other hunters dearer; a dim one gives up planning early. New kinds of hunter are new numbers, made in the editor, with no code.
+
+**Thinking out loud is announcing.** A seeker has a state and a thought, and announces every change with an event. Showing the thought above its head is only one listener; a speech bubble, a sound or an animation can listen too, without the seeker knowing they exist.
+
+**The grid looks for itself.** It needs no navigation mesh and nothing from Maze Generator: it probes the level the way a character would, so it works in any level. It is a *world subsystem*, one per world, which anything can find, and it is built lazily, a piece at a time as routes reach it.
+
+**Agreed names again, as in section 8.** Maze Generator talks to hunters by two names. A Room Level or Maze calls **Rebuild** on a world subsystem called **HunterGrid** after its walls change, found by name; a Maze Door has a function called **HunterCanPass** that a hunter stuck at it calls. Neither plugin needs the other. Without the Hunter plugin, Tell Hunters Level Changed does nothing; for a door with no HunterCanPass, the door is just in the way and the hunter goes round.
+
+| Convention | Who sets it | Who reads it |
+|---|---|---|
+| A **function** named `HunterCanPass`, with an actor input and a yes or no answer | A door, or anything else a hunter may ask to pass | A hunter that is stuck at it |
+| A **world subsystem** named `HunterGrid` with a function `Rebuild` | The Hunter plugin | Room Level and Maze, through Tell Hunters Level Changed |
+| The **tag** `hunt_target` | Anything that should be hunted | Hunter Senses |
+| The **tag** `hunter_ignore` | Anything hunters should walk through, as if it were not there | Hunter Grid |
+
+## 10. Seeing the player: four views, one character
+
+The player can be seen in first person, third person, top down or isometric. That could have been four classes of character. It is one, with a **View** setting.
+
+```mermaid
+classDiagram
+    class MazeInputSettings {
+        <<project settings>>
+        View the game starts in
+    }
+    class MazeCharacter {
+        View, Set View, Next View
+        camera, boom and body
+        On View Changed
+    }
+    class CameraBoom {
+        <<part>>
+        holds the camera away
+    }
+    class MPC_MazeView {
+        <<material values>>
+        camera and player positions
+    }
+    class MF_MazeSeeThrough {
+        <<material function>>
+        cuts the hole
+    }
+    class M_MazeWall {
+        <<material>>
+        the grid, with the hole
+    }
+    class RoomLevelActor {
+        tags its roof and floors
+        walls use M_MazeWall
+    }
+    MazeCharacter ..> MazeInputSettings : starts in its View
+    MazeCharacter o-- CameraBoom : has
+    MazeCharacter ..> MPC_MazeView : writes each frame
+    MF_MazeSeeThrough ..> MPC_MazeView : reads
+    M_MazeWall o-- MF_MazeSeeThrough : uses
+    RoomLevelActor ..> M_MazeWall : builds walls with
+    MazeCharacter ..> RoomLevelActor : hides tagged parts above
+```
+
+| Part | Its one job |
+|---|---|
+| **Maze Character's View** | Which of the four views is in use. Everything else follows from it: where the camera hangs, which way W walks, which way the player turns, whether the body shows. |
+| **Camera Boom** | A spring arm: holds the camera behind or above the player in the views from outside. |
+| **MPC_MazeView** | A Material Parameter Collection: a few numbers every material can read. The character writes the camera's and its own position into it each frame. |
+| **MF_MazeSeeThrough** | A material function that cuts a soft hole in any pixel between the camera and the player. |
+| **M_MazeWall** | The wall material Room Levels and Mazes use when you give them none: the usual grid, with the function on its Opacity Mask. |
+
+### Why it is built this way
+
+**The view is data, not a kind of player.** A player in isometric is not a different kind of thing from a player in first person: it has the same health, keys and pickups, and enemies treat it the same. Only how it is seen and steered changes, so that is a setting, and it can change in the middle of a game. Four child classes would have copied the health and the keys four times, and switching view would have meant swapping the whole player. Compare the hunters' profiles in section 9: the same idea, used for a different job.
+
+**One question answers every view.** Each key asks the character one thing: *which way is forward?* (Get Walk Forward). In first person that is where you look; in third person, away from the camera; from above, up the screen. The keys, the gamepad stick and your own Blueprints all ask the same question, so none of them needs to know which view is in use.
+
+**Tell the walls, don't change them.** The character does not find the walls in the way and hide them. It tells every material where the camera and the player are, by writing into MPC_MazeView, and each wall's material decides for itself whether this pixel is in the way. That is *tell, don't ask* again, and the reason it works on walls the character has never heard of: any material with MF_MazeSeeThrough joins in, including one a student makes.
+
+**A function anyone can reuse.** The hole is a material function, not part of one wall material, so a student's brick or stone material can have it too by adding one node. A part that does one job and can be dropped into anything is the same idea as the hunters' components, in the material editor instead of the Blueprint editor.
+
+**The same tags as the Player Tracker.** Hiding the roof and upper floors uses the tags Room Level already puts on them for playback. The character never asks what kind of actor a roof is; anything tagged is treated as one. The two hide with different switches (the tracker with Visible, the character with Hidden In Game), so neither can undo the other, and while playback has the camera the character's hiding and holes wait.
+
 ## Every class at a glance
 
 ### Maze Generator
@@ -627,7 +806,7 @@ sequenceDiagram
 | Maze Algorithm | Rule (base) | Object | One way of carving a maze |
 | Recursive Backtracker, Prim, Kruskal | Rule | Maze Algorithm | Three carving methods |
 | Maze Actor | Display | Actor | Shows a grid in the level |
-| Maze Library | Helpers | Function library | Save, load and measure mazes |
+| Maze Library | Helpers | Function library | Save, load and measure mazes; tell hunters the walls changed |
 | Maze Marker | Display | Actor | A pad and beacon for a cell |
 | Room Floor Plan | Data (asset) | Object | The letters from a spreadsheet |
 | Room Layout | Data | Object | The plan as tiles, rooms and doorways |
@@ -644,13 +823,13 @@ sequenceDiagram
 | Maze Lock Sequence | Thing in level | Maze Lock | Locks that open in order |
 | Maze Key Ring | Part | Component | The keys someone carries |
 | Maze Door Mover | Part | Scene component | Opens and closes a door mesh |
-| Maze Door | Thing in level | Maze Lock | A ready-made door with a window |
-| Maze Character | Player | Character | Walks, looks, has health, is told things |
+| Maze Door | Thing in level | Maze Lock | A ready-made door with a window; answers hunters asking to pass |
+| Maze Character | Player | Character | Walks, looks, has health, is told things; seen in one of four views |
 | Maze Enemy | Thing in level | Character | Attacks the player and can be hit |
 | Maze Projectile | Thing in level | Actor | A missile that tells the player on landing |
 | Maze Enemy Status Widget | Display | User Widget | The name and health bar over an enemy |
 | Maze Game Mode | Setup | Game Mode | Starts the game and shows your widget |
-| Maze Input Settings | Settings | Developer Settings | Look settings for the project |
+| Maze Input Settings | Settings | Developer Settings | Look settings and starting view for the project |
 | Maze Map Widget | Display | User Widget | The overhead map |
 | Maze Map Data | Data | Info actor | A baked level's layout, for the map |
 
@@ -668,6 +847,20 @@ sequenceDiagram
 | Player Tracker Widget | Display | User Widget | The playback window |
 | Player Tracker Status Widget | Display | User Widget | The Tracking and Playback pills |
 
+### Hunter
+
+| Class | Kind | Built on | Its one job |
+|---|---|---|---|
+| Hunter Senses | Part | Component | Sees, hears and feels targets |
+| Hunter Seeker | Part | Component | Decides what to do, and walks there |
+| Hunter Target | Part | Component | Tells hunters how visible its owner is, and makes its noises |
+| Hunter Profile | Data (asset) | Data asset | How clever a hunter is |
+| Hunter Sensing | Keeper | World subsystem | Carries noises to every hunter |
+| Hunter Grid | Data | World subsystem | Where a character can walk |
+| Hunter Path Finder | Rule | Plain C++ class | A* for one hunter |
+| Hunter Library | Front door | Function library | Report Noise, Find Hunter Path and the debug nodes |
+| Hunter Settings | Settings | Developer Settings | The grid's sizes for the project |
+
 "Kind" is the useful column. Nearly every class is one of a few kinds: **data** that knows facts, a **rule** that can be swapped, a **display** that shows data, a **thing in the level**, or **setup** that starts things off. When you design your own system, sort your ideas into these kinds first. A class that seems to be two kinds at once is usually two classes.
 
 ## Design rules to take away
@@ -683,4 +876,4 @@ sequenceDiagram
 9. **Give each object an owner that lives as long as it should.** A health bar belongs to the game, not to a character that may be replaced.
 10. **Depend on as little as you can.** Two parts joined by a small agreement can each be changed, tested and reused alone.
 
-For how to *use* these classes, see the [main guide](../README.md) and the two plugin references: [Maze Generator](../Plugins/MazeGenerator/README.md) and [Player Tracker](../Plugins/PlayerTracker/README.md).
+For how to *use* these classes, see the [main guide](../README.md) and the three plugin references: [Maze Generator](../Plugins/MazeGenerator/README.md), [Player Tracker](../Plugins/PlayerTracker/README.md) and [Hunter](../Plugins/Hunter/README.md).

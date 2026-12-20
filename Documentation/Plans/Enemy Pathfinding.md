@@ -1,6 +1,6 @@
 # Plan: hunters that sense and find their way with A*
 
-Status: **stages 1 to 4 built** (the grid, A* with the four kinds of variety, senses, and the seeker with profiles and thoughts), 2026-12-20. Stage 5 to come.
+Status: **all five stages built** (the grid, A* with the four kinds of variety, senses, the seeker with profiles and thoughts, and stage 5: Room Levels and Mazes tell hunters when walls change, Maze Doors answer HunterCanPass, a guide part and the class design), 2026-12-20.
 
 ## What we are building
 

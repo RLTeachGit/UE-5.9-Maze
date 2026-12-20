@@ -150,6 +150,9 @@ ARoomLevelActor::ARoomLevelActor()
 	EndMarkerBeacon = MakeMarkerPart(TEXT("EndMarkerBeacon"));
 	MarkerMaterial = AMazeMarker::FindDefaultMarkerMaterial();
 
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SeeThroughWall(TEXT("/MazeGenerator/Materials/M_MazeWall.M_MazeWall"));
+	DefaultWallMaterial = SeeThroughWall.Succeeded() ? SeeThroughWall.Object : nullptr;
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMesh.Succeeded())
 	{
@@ -378,6 +381,8 @@ void ARoomLevelActor::ShowLayout()
 		BuildVisuals(Layout);
 	}
 	UpdateMarkers();
+	// New walls: any hunters must look at the level again.
+	UMazeLibrary::TellHuntersLevelChanged(this);
 	// During a replay the doors, pickups and enemies are put aside, not made again.
 	if (HasActorBegunPlay() && !bShowingTrackerArea)
 	{
@@ -778,7 +783,7 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* WholeLayout)
 		};
 
 		Walls->SetStaticMesh(WallMesh);
-		Walls->SetMaterial(0, WallMaterial);
+		Walls->SetMaterial(0, WallMaterial ? WallMaterial.Get() : DefaultWallMaterial.Get());
 		if (WallMesh)
 		{
 			TArray<FTransform> Transforms;
@@ -886,7 +891,7 @@ void ARoomLevelActor::BuildVisuals_Implementation(URoomLayout* WholeLayout)
 			StepParts->SetMaterial(0, FloorMaterial);
 			StairBlockers->SetStaticMesh(FloorMesh);
 			RailParts->SetStaticMesh(WallMesh);
-			RailParts->SetMaterial(0, WallMaterial);
+			RailParts->SetMaterial(0, WallMaterial ? WallMaterial.Get() : DefaultWallMaterial.Get());
 			const URoomLayout* Above = WholeLayout->GetFloor(Floor + 1);
 			const float Rise = GetFloorHeight(Floor + 1) - Base;
 			TArray<FTransform> Steps;

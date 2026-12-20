@@ -72,7 +72,26 @@ In a Room Level with more than one floor, the map shows the floor the player is 
 
 ## The player
 
-`Maze Character` is a first-person character with a capsule collider. Controls work without any setup: WASD or arrow keys to move, mouse to look, Space to jump, or a gamepad's two sticks.
+`Maze Character` is the player, with a capsule collider. Controls work without any setup: WASD or arrow keys to move, mouse to look, Space to jump, or a gamepad's two sticks. V changes the view, and Q and E turn the views from above.
+
+### Views
+
+| View | Camera | Walking |
+|---|---|---|
+| First Person | At the eyes, turned by the mouse | Where you look |
+| Third Person | On a boom behind, swung round by the mouse; pulled in front of a wall behind the player | Away from the camera; the player turns to the way it walks |
+| Top Down | Straight down from Top Down Height, with Top Down Turn up the screen (0 is along the level's X) | Up the screen; Q and E turn the view 90° |
+| Isometric | From Isometric Distance, looking down at Isometric Angle from Isometric Turn, with a narrow lens (Isometric Field Of View) | Up the screen; Q and E turn the view 90° |
+
+The project's starting view is **View** in Project Settings > Plugins > Maze Generator. On a character, untick **Use Project View** to give it its own, and untick **Allow View Switching** to stop V. Nodes: **Get View**, **Set View**, **Next View**, **Turn View Around**, **Refresh View** (after changing the view settings or Body Color yourself), **Get Walk Forward**; event **On View Changed**.
+
+In every view but first person the roof and the floors above the player's head are hidden (**Hide What Is Above**, on by default): anything tagged `hide_in_playback` (an actor, or one of its components), and any component tagged `hide_above_in_playback` whose position is higher than the top of the player's head. A Room Level tags its roof and each upper floor's parts for you. Hiding uses Hidden In Game, so collision stays and the Player Tracker's own hiding is left alone; whatever was hidden is shown again in first person or when the player goes.
+
+**See-through walls** (**See Through Walls**, on by default): in the views from outside, the character writes the camera's and its own position into the Material Parameter Collection `MPC_MazeView` every frame, and the material function `MF_MazeSeeThrough` cuts a dithered hole of radius **See Through Size** in any pixel between the two (never behind the player, never below its feet, and never in shadows). `M_MazeWall`, the engine's grid material with that function on its Opacity Mask, is what Room Level and Maze walls and stair rails use when their **Wall Material** is empty. To give your own wall material the hole, add a Material Function Call to MF_MazeSeeThrough (it is under Maze in the palette), plug it into Opacity Mask and set Blend Mode to Masked. In third person, see-through walls also let the camera stay behind a wall instead of being pulled in front of it. All three assets are in the plugin's `Content/Materials` folder; tick **Show Plugin Content** in the Content Browser to see them.
+
+In the views from outside the player has a plain body (a capsule with a dark visor showing which way it faces), coloured **Body Color**. Untick **Show Default Body** when the player has a mesh of its own; put it under **Visuals** so it turns with the player.
+
+### Look settings
 
 How the view answers the mouse and a gamepad or joystick is set once for the whole project, in **Project Settings > Plugins > Maze Generator**. No Blueprint is needed.
 
@@ -219,6 +238,7 @@ Suggested content layout, already created in this project: `Content/LockAndKey/L
 - **To open it another way,** set Opening to **Custom**, then select its **Mover** component in a Blueprint child and set it up as you like, for example Mode Scale. The other Opening choices set the Mover's Mode and direction for you; its Duration and Smooth are always yours to change.
 - **After changing a setting from a Blueprint at run time,** call **Rebuild Door**.
 - **Sounds:** select the Mover and add its **On Started Opening** event.
+- **Hunters ask it to let them through.** With the Hunter plugin, a hunter stuck at a Maze Door calls its **HunterCanPass**: locked, it says no and the hunter goes another way; unlocked, it opens away from the hunter. Override **Hunter Can Pass** in a Blueprint child to change the answer, for example a door only guards may open.
 
 ### Opening and closing a door
 
@@ -484,6 +504,13 @@ Blueprint nodes on Level Setup: `Get Markers`, `Spawn Pickups And Enemies`, `Get
 `Add Room` refuses a room that is too close to another room or to the edge, and returns -1. Leave its Clearance at Corridor Width + 2 or more, so there is space for a wall, a corridor and another wall between rooms. `Connect Rooms` then always finds a way.
 
 Suggested content layout, already created in this project: `Content/Rooms`.
+
+## Hunters
+
+The Hunter plugin (`Plugins/Hunter`) makes enemies that sense the player and find their way to them. The two plugins do not depend on each other; they share two names only:
+
+- A Room Level or Maze that builds new walls calls **Tell Hunters Level Changed**, which asks the Hunter plugin's grid to look at the level again. Call it yourself after moving walls from a Blueprint. Without the Hunter plugin it does nothing and returns false.
+- A **Maze Door** has a **HunterCanPass** function that hunters call when one is in their way (see [the ready-made door](#lock-and-key)).
 
 ## Save, load and bake
 

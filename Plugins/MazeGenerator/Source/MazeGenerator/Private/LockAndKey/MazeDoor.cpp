@@ -311,3 +311,19 @@ void AMazeDoor::RebuildDoor()
 	Paint(this, FrameParts, PaintMaterial, FrameColor);
 	Paint(this, HingeParts, PaintMaterial, MetalColor);
 }
+
+bool AMazeDoor::HunterCanPass_Implementation(AActor* Hunter)
+{
+	if (IsLocked())
+	{
+		return false;
+	}
+	for (UMazeDoorMoverComponent* Each : { Mover.Get(), SecondMover.Get() })
+	{
+		if (Each && !Each->IsOpen())
+		{
+			Each->OpenAwayFrom(Hunter);
+		}
+	}
+	return true;
+}

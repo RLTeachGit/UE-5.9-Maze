@@ -165,6 +165,12 @@ Orders from your Blueprints: **Go To**, **Chase**, **Give Up**, **Set Thought**,
 
 A hunter walks into a closed door like anything else. If it gets stuck, it asks the thing in its way whether it may pass, by calling its function **HunterCanPass**, if it has one: a door Blueprint can have a function of that name, with an Actor input and a Boolean output, that opens the door and returns true, or returns false when it is locked. A hunter told no, or stuck on something with no such function, keeps out of that square for 15 seconds and finds another way. The grid ignores anything with a HunterCanPass function, so doorways stay on the map. **Ask Hunter Can Pass** asks from your own Blueprints.
 
+Maze Generator's **Maze Door** already answers: locked, it says no; unlocked, it opens away from the hunter and says yes. A hunter that asked and is still stuck (say, on the open door's leaf) asks again only after 6 seconds, and finds another way meanwhile. A route that stops short of where the hunter is going is planned again every couple of seconds, so a door unlocked later is found.
+
+### When the level changes
+
+The grid is built a piece at a time as routes reach it, from the walls as they are. If walls move, call **Rebuild Hunter Grid**. Maze Generator's Room Level and Maze actors do this themselves whenever they build, through its **Tell Hunters Level Changed** node, which finds this plugin's `HunterGrid` subsystem by name and calls its `Rebuild` function. That is all the two plugins share.
+
 ### Settings
 
 **Project Settings > Plugins > Hunter**:

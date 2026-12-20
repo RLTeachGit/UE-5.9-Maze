@@ -463,7 +463,9 @@ void APlayerTrackerPlayback::HideTagged()
 		for (UActorComponent* Component : Actor->GetComponents())
 		{
 			USceneComponent* Scene = Cast<USceneComponent>(Component);
-			if (Scene && Scene->ComponentHasTag(HideTag) && Scene->IsVisible())
+			// Only this playback's own switch, Visible, is looked at: something else (such as a Maze Character's
+			// view) may have hidden it another way for now, and may show it again while playback runs.
+			if (Scene && Scene->ComponentHasTag(HideTag) && Scene->GetVisibleFlag())
 			{
 				Scene->SetVisibility(false);
 				HiddenComponents.Add(Scene);
@@ -511,7 +513,7 @@ void APlayerTrackerPlayback::UpdateHiddenAbove()
 		}
 		const bool bAbove = Scene->GetComponentLocation().Z > GhostHeight;
 		const bool bHiddenByThis = HiddenAbove.Contains(Scene);
-		if (bAbove && !bHiddenByThis && Scene->IsVisible())
+		if (bAbove && !bHiddenByThis && Scene->GetVisibleFlag())
 		{
 			Scene->SetVisibility(false);
 			HiddenAbove.Add(Scene);

@@ -618,9 +618,10 @@ def design_story(width, st):
 # sequence diagram, which needs no layout.
 LAYOUTS = [
     # The big picture.
-    {"columns": 5, "box": 0.8, "gap": 9 * mm, "places": {
+    {"columns": 6, "box": 0.82, "gap": 9 * mm, "places": {
         "Maze": (0, 0), "Rooms": (1, 0), "Hand": (2, 0), "Map": (0, 1), "Things": (1, 1), "Player": (2, 2),
-        "Rec": (3.3, 0), "Store": (4, 1), "Play": (3.3, 2)}},
+        "Rec": (3.2, 0), "Store": (4, 1), "Play": (3.2, 2),
+        "Senses": (5.2, 0), "Seeker": (5.2, 1), "Grid": (5.2, 2)}},
     # 1. Mazes.
     {"columns": 4, "places": {
         "MazeMarker": (0, 0), "MazeActor": (1, 0), "MazeAlgorithm": (2.5, 0),
@@ -658,4 +659,15 @@ LAYOUTS = [
         "PlayerTrackerPlayback": (0, 2), "Recording": (1.4, 2), "FileStore": (3, 2)}},
     None,   # How a run flows through it.
     None,   # How two plugins talk.
+    # 9. Hunters.
+    {"columns": 4, "box": 0.9, "places": {
+        "HunterProfile": (0, 0), "MazeEnemy": (1.5, 0), "HunterTargetComponent": (3, 0),
+        "HunterSeekerComponent": (0.75, 1), "HunterSensesComponent": (2, 1), "HunterSensing": (3, 1),
+        "HunterGrid": (0.75, 2), "HunterPathFinder": (2.1, 2)}},
+    None,   # The player makes a noise.
+    # 10. Views.
+    {"columns": 4, "box": 0.9, "places": {
+        "MazeInputSettings": (0, 0), "MazeCharacter": (1.5, 0), "CameraBoom": (3, 0),
+        "RoomLevelActor": (0, 1.5), "MPC_MazeView": (2.25, 1),
+        "M_MazeWall": (0.75, 2.4), "MF_MazeSeeThrough": (2.25, 2.4)}},
 ]

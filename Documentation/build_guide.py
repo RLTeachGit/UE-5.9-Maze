@@ -253,6 +253,7 @@ def build():
                      ["Combat", "Enemies and pickups", "Enemies, missiles and pickups that tell the player what they do."],
                      ["Doors", "Locks and keys", "A locked door that swings, slides or shrinks open, and the key for it."],
                      ["Tracking", "Player Tracker", "Record where the player goes and what they do, then play it back."],
+                     ["Hunters", "Enemies that hunt", "Enemies that see and hear the player and find their way to them, each in its own way."],
                      ["Part 3", "Quick reference", "Every letter and setting."],
                      ["Part 4", "Class design", "Every class, how they fit together and why they are built that way."]],
                     [20 * mm, 38 * mm, width - 58 * mm], header=False),
@@ -484,8 +485,35 @@ def build():
               table([["To do this", "Keyboard and mouse", "Gamepad or joystick"],
                      ["Walk", "W A S D or the arrow keys", "Left stick"],
                      ["Look around", "Move the mouse", "Right stick"],
-                     ["Jump", "Space", "Bottom face button"]],
+                     ["Jump", "Space", "Bottom face button"],
+                     ["Change view", "V", "Click the right stick in"],
+                     ["Turn the view from above", "Q and E", "Left and right shoulder buttons"]],
                     [32 * mm, (width - 32 * mm) / 2, (width - 32 * mm) / 2]),
+              p("Choosing the view", H2),
+              p("The player can be seen four ways. In the views from outside the player has a body, so you can watch enemies chasing it."),
+              table([["View", "What you see", "How it walks"],
+                     ["First Person", "Through the player's eyes.", "W walks where you look."],
+                     ["Third Person", "From behind the player. The mouse swings the camera round.", "W walks away from the camera; the player turns to the way it walks."],
+                     ["Top Down", "Straight down from above.", "W walks up the screen. Q and E turn the view."],
+                     ["Isometric", "From above and to one side, at an angle.", "W walks up the screen. Q and E turn the view."]],
+                    [28 * mm, (width - 28 * mm) / 2, (width - 28 * mm) / 2]),
+              bullets([
+                  "<b>For the whole project:</b> in <b>Edit &gt; Project Settings &gt; Plugins &gt; Maze Generator</b>, set <b>View</b>. Every level starts in that view.",
+                  "<b>While playing:</b> press <b>V</b> to move to the next view.",
+                  "<b>For one character:</b> untick <b>Use Project View</b> on it and set its own <b>View</b>. Untick <b>Allow View Switching</b> to stop V changing it.",
+                  "<b>From a Blueprint:</b> <b>Set View</b>, <b>Next View</b> and <b>Get View</b>, and the <b>On View Changed</b> event.",
+              ]),
+              p("In every view but first person, the roof and any floor above the player's head are hidden, so you can see down to the player; "
+                "climb the stairs and the floor you reach comes back. A Room Level's roof and floors are already set up. In a level you build yourself, "
+                "select your roof or ceiling and add the tag <b>hide_in_playback</b> under <b>Tags</b>, and give each part of an upper floor the tag "
+                "<b>hide_above_in_playback</b>. Hidden parts still block, so nothing falls through. These are the same tags the Player Tracker uses."),
+              p("Walls between the camera and the player open up in a soft circle, so the player and the enemies near it are always in view. "
+                "Room Levels and Mazes do this by themselves. A wall needs the material <b>M_MazeWall</b> (in the Maze Generator plugin's Materials folder), "
+                "or a material of your own with the <b>MF_MazeSeeThrough</b> function plugged into its Opacity Mask and its Blend Mode set to Masked. "
+                "Untick <b>See Through Walls</b> on the character to turn it off; <b>See Through Size</b> sets how big the hole is."),
+              p("The camera's distances, the isometric angle and the body's colour (<b>Body Color</b>) are on the character under "
+                "<b>Maze Character &gt; View</b>. To give the player a mesh of your own, make a Blueprint child of Maze Character, add the mesh, "
+                "and untick <b>Show Default Body</b>."),
               p("Changing how the view moves", H2),
               p("If looking around feels too fast, too slow or too twitchy, change it once for the whole project. "
                 "You do not need a Blueprint, and every level uses the same settings."),
@@ -510,7 +538,10 @@ def build():
                      ["The stick is too fast or too slow", "Lower or raise Stick Turn Rate and Stick Look Up Rate."],
                      ["Small movements are hard to control", "Raise Stick Curve to 3."],
                      ["The player can look too far up or down, or not far enough", "Change Max Look Up and Max Look Down."],
-                     ["Up and down are the wrong way round", "Tick Invert Look Up Down."]],
+                     ["Up and down are the wrong way round", "Tick Invert Look Up Down."],
+                     ["From above you only see your own roof or upper floor", "Tag it hide_in_playback (a roof) or hide_above_in_playback (an upper floor)."],
+                     ["V does nothing", "Allow View Switching is unticked on the character."],
+                     ["A wall hides the player", "It has a Wall Material of its own. Give it M_MazeWall, or add MF_MazeSeeThrough to that material."]],
                     [70 * mm, width - 70 * mm]),
               Spacer(1, 3 * mm),
               p("To give one character different settings from the rest, untick <b>Use Project Look Settings</b> on that character "
@@ -680,6 +711,81 @@ def build():
                     [62 * mm, width - 62 * mm]),
               Spacer(1, 3 * mm),
               p("Every node and setting, and how to add the plugin to your own project, is in <b>Plugins/PlayerTracker/README.md</b>.", SMALL),
+              PageBreak()]
+
+    # ----------------------------------------------------------------- Hunters
+    story += [p("Hunters: enemies that come looking for you", H1),
+              p("The <b>Hunter</b> plugin gives enemies senses and a mind of their own. A hunter <b>sees</b>, <b>hears</b> and <b>feels</b> "
+                "the player, then <b>finds its way</b> to them round walls, through doors and up stairs, using <b>A*</b>. No two hunters are alike: "
+                "a dim one forgets you the moment you turn a corner, a cunning one remembers where it last saw you, searches round there, and "
+                "comes at you from the other side of its friends. It works in Room Levels, Mazes and levels you build by hand, with nothing to place in the level.")]
+    story += picture("Plugins/Hunter/Docs/hunters_thinking.jpg", width, 60 * mm,
+                     "Three hunters have just seen the player. Each says what it is thinking above its head, and the red lines are the routes they have planned.")
+    story += [p("Step 1: make a hunter", H2),
+              steps([
+                  "Open your enemy Blueprint: a child of <b>Maze Enemy</b>, or any Character.",
+                  "In <b>Components</b>, click <b>Add</b> and add a <b>Hunter Senses</b>. This is what it notices with.",
+                  "Add a <b>Hunter Seeker</b>. This is what it does about it.",
+                  "Select the Hunter Seeker and set <b>Profile</b> to <b>HP_Dim</b>, <b>HP_Average</b> or <b>HP_Cunning</b>. If they are not in the list, "
+                  "tick <b>Show Plugin Content</b> in the Content Browser's settings.",
+                  "Tick <b>Show Thought</b>, compile and play.",
+              ]),
+              p("That is all. It stands about until it sees or hears you, chases you, searches when it loses you, and goes home when it gives up. "
+                "A Maze Enemy attacks by itself when it touches you. If one gets in your way, walk into it: you shove it aside."),
+              p("Step 2: choose how clever", H2),
+              table([["", "Dim", "Average", "Cunning"],
+                     ["Sees", "not far, a narrow view", "normal", "far, a wide view"],
+                     ["Reacts", "slowly", "in a moment", "at once"],
+                     ["Out of sight", "forgets you at once", "remembers 5 seconds and searches", "remembers 20 seconds and searches widely"],
+                     ["Its route", "wanders off the best way, plans only a little", "some way of its own", "the best way, round the far side of other hunters"]],
+                    [26 * mm, (width - 26 * mm) / 3, (width - 26 * mm) / 3, (width - 26 * mm) / 3]),
+              p("To make your own, duplicate a profile and change its numbers. Hunters that share a profile still take different routes: each has its own taste in routes."),
+              p("Step 3: let the player be heard", H2),
+              steps([
+                  "Open your player Blueprint and add a <b>Hunter Target</b> component.",
+                  "Now running makes footsteps hunters can hear. Moving slowly is sneaking, and silent.",
+                  "Lower its <b>Visibility</b> to make the player harder to see: crouching, in the dark, under a cloak.",
+              ]),
+              p("Anything else can make a noise with the <b>Report Noise</b> node: a door slamming, a dropped coin, a shot. The noise does not know "
+                "who is listening. Each hunter decides for itself whether it heard it."),
+              KeepTogether([p("What a hunter is thinking", H2),
+              table([["It thinks", "Because"],
+                     ["Nothing to do.", "Nothing to hunt. Set When Idle to make it wander or patrol instead."],
+                     ["What was that?", "It has just seen something, and is taking it in."],
+                     ["I can see you!", "It is chasing you."],
+                     ["You were here a moment ago...", "It lost sight of you and is going to where you were."],
+                     ["I heard footsteps over there.", "It is going to look."],
+                     ["Where are you hiding?", "It is searching round where it lost you."],
+                     ["Never mind.", "It has given up, and will go home."],
+                     ["That way's shut. Another way, then.", "A locked door or something else is in its way."]],
+                    [62 * mm, width - 62 * mm])]),
+              p("On the Hunter Seeker, tick <b>Show Route</b> to see its route and <b>Show Search</b> to watch A* at work. "
+                "On the Hunter Senses, tick <b>Show Senses</b> to see what it can see and hear."),
+              p("Doors and levels", H2),
+              bullets([
+                  "<b>Doors.</b> A hunter asks a <b>Maze Door</b> in its way whether it may pass. A locked door says no and the hunter goes another way; "
+                  "an unlocked one opens. For your own door, give its Blueprint a function called <b>HunterCanPass</b> with an Actor input and a Boolean output.",
+                  "<b>Levels.</b> Room Levels and Mazes tell hunters whenever their walls change. If your own Blueprint moves walls, call "
+                  "<b>Tell Hunters Level Changed</b> afterwards.",
+              ]),
+              p("Trying it without a Blueprint", H2),
+              p("Open the console with <b>/</b> (or <b>fn+F6</b> on a Mac) and type a command."),
+              table([["Command", "What it does"],
+                     ["Hunter.ShowGrid", "Show where hunters think they can walk."],
+                     ["Hunter.ShowPath", "Plan a route from you to where you are looking, and draw it with every cell A* looked at."],
+                     ["Hunter.ShowPath 1 7", "The same, with route personality 1 and taste number 7. Try other numbers for other routes."]],
+                    [42 * mm, width - 42 * mm]),
+              KeepTogether([p("If something goes wrong", H2),
+              table([["What you see", "What to do"],
+                     ["Nothing happens when it sees you", "It needs both a Hunter Senses and a Hunter Seeker."],
+                     ["It never sees you", "Its view may be blocked, or you are out of range. Tick Show Senses to see its cone."],
+                     ["It walks into a wall", "Type Hunter.ShowGrid. If the floor there has no dots, the grid thinks nobody can stand there."],
+                     ["It stands still saying \"Got you!\"", "It has caught you, and stands there rather than pinning you to the wall."],
+                     ["It stops at a door", "The door is locked. Unlock it, or give the hunter another way."],
+                     ["They all take the same route", "Raise Route Variety in the profile."]],
+                    [62 * mm, width - 62 * mm])]),
+              Spacer(1, 3 * mm),
+              p("Every setting, node and the A* code itself are described in <b>Plugins/Hunter/README.md</b>.", SMALL),
               PageBreak()]
 
     # ----------------------------------------------------------------- Part 3

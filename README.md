@@ -26,6 +26,7 @@ The project is also a worked example of **object-oriented design**. Enemies, mis
 - [Enemies, hits and pickups](#enemies-hits-and-pickups)
 - [Doors, locks and keys](#doors-locks-and-keys)
 - [Player Tracker: record and replay a run](#player-tracker-record-and-replay-a-run)
+- [Hunters: enemies that come looking for you](#hunters-enemies-that-come-looking-for-you)
 - [Quick reference](#quick-reference)
 - [More documentation](#more-documentation)
 - [Licence](#licence)
@@ -34,10 +35,10 @@ The project is also a worked example of **object-oriented design**. Enemies, mis
 
 1. Install **Unreal Engine 5.9**. The project works on both Mac and Windows.
 2. Clone or download this repository.
-3. Open `Maze.uproject`. The first time, Unreal asks to build the `MazeGenerator` plugin; choose **Yes**. This needs Xcode on a Mac or Visual Studio on Windows.
+3. Open `Maze.uproject`. The first time, Unreal asks to build the project's plugins; choose **Yes**. This needs Xcode on a Mac or Visual Studio on Windows.
 4. The project opens on `Level_1`. Press **Play** to walk around it.
 
-The tool itself is the plugin in `Plugins/MazeGenerator`. To use it in another project, copy that folder into the other project's `Plugins` folder.
+The tool itself is the plugin in `Plugins/MazeGenerator`. To use it in another project, copy that folder into the other project's `Plugins` folder. The **Player Tracker** and **Hunter** plugins can be copied the same way, each on its own.
 
 ## Part 1: Draw a level in Excel
 
@@ -306,6 +307,30 @@ Both kinds of level use the same walking character, and its controls need no set
 | Walk | W A S D or the arrow keys | Left stick |
 | Look around | Move the mouse | Right stick |
 | Jump | Space | Bottom face button |
+| Change view | V | Click the right stick in |
+| Turn the view from above | Q and E | Left and right shoulder buttons |
+
+### Choosing the view
+
+The player can be seen four ways. In the views from outside the player has a body, so you can watch enemies chasing it.
+
+| View | What you see | How it walks |
+|---|---|---|
+| First Person | Through the player's eyes. | W walks where you look. |
+| Third Person | From behind the player. The mouse swings the camera round. | W walks away from the camera; the player turns to the way it walks. |
+| Top Down | Straight down from above. | W walks up the screen. Q and E turn the view. |
+| Isometric | From above and to one side, at an angle. | W walks up the screen. Q and E turn the view. |
+
+- **For the whole project:** in **Edit > Project Settings > Plugins > Maze Generator**, set **View**. Every level starts in that view.
+- **While playing:** press **V** to move to the next view.
+- **For one character:** untick **Use Project View** on it and set its own **View**. Untick **Allow View Switching** to stop V changing it.
+- **From a Blueprint:** **Set View**, **Next View** and **Get View**, and the **On View Changed** event.
+
+In every view but first person, the roof and any floor above the player's head are hidden, so you can see down to the player; climb the stairs and the floor you reach comes back. A Room Level's roof and floors are already set up. In a level you build yourself, select your roof or ceiling and add the tag **hide_in_playback** under **Tags**, and give each part of an upper floor the tag **hide_above_in_playback**. Hidden parts still block, so nothing falls through. These are the same tags the Player Tracker uses.
+
+Walls between the camera and the player open up in a soft circle, so the player and the enemies near it are always in view. Room Levels and Mazes do this by themselves. A wall needs the material **M_MazeWall** (in the Maze Generator plugin's Materials folder), or a material of your own with the **MF_MazeSeeThrough** function plugged into its Opacity Mask and its Blend Mode set to Masked. Untick **See Through Walls** on the character to turn it off; **See Through Size** sets how big the hole is.
+
+The camera's distances, the isometric angle and the body's colour (**Body Color**) are on the character under **Maze Character > View**. To give the player a mesh of your own, make a Blueprint child of Maze Character, add the mesh, and untick **Show Default Body**.
 
 ### Changing how the view moves
 
@@ -335,6 +360,9 @@ If looking around feels too fast, too slow or too twitchy, change it once for th
 | Small movements are hard to control | Raise Stick Curve to 3. |
 | The player can look too far up or down, or not far enough | Change Max Look Up and Max Look Down. |
 | Up and down are the wrong way round | Tick Invert Look Up Down. |
+| From above you only see your own roof or upper floor | Tag it hide_in_playback (a roof) or hide_above_in_playback (an upper floor). |
+| V does nothing | Allow View Switching is unticked on the character. |
+| A wall hides the player | It has a Wall Material of its own. Give it M_MazeWall, or add MF_MazeSeeThrough to that material. |
 
 > To give one character different settings from the rest, untick **Use Project Look Settings** on that character and fill in its own **Look** settings.
 
@@ -569,6 +597,84 @@ While playing, press **/** to open the console (or **F6**; on a Mac the F keys n
 
 Every node and setting, and how to add the plugin to your own project, is in the [Player Tracker README](Plugins/PlayerTracker/README.md).
 
+## Hunters: enemies that come looking for you
+
+The **Hunter** plugin gives enemies senses and a mind of their own. A hunter **sees**, **hears** and **feels** the player, then **finds its way** to them round walls, through doors and up stairs, using **A\***. No two hunters are alike: a dim one forgets you the moment you turn a corner, a cunning one remembers where it last saw you, searches round there, and comes at you from the other side of its friends. It works in Room Levels, Mazes and levels you build by hand, with nothing to place in the level.
+
+![Three hunters thinking out loud](Plugins/Hunter/Docs/hunters_thinking.jpg)
+
+*Three hunters have just seen the player. Each says what it is thinking above its head, and the red lines are the routes they have planned.*
+
+### Step 1: make a hunter
+
+1. Open your enemy Blueprint: a child of **Maze Enemy**, or any Character.
+2. In **Components**, click **Add** and add a **Hunter Senses**. This is what it notices with.
+3. Add a **Hunter Seeker**. This is what it does about it.
+4. Select the Hunter Seeker and set **Profile** to **HP_Dim**, **HP_Average** or **HP_Cunning**. If they are not in the list, tick **Show Plugin Content** in the Content Browser's settings.
+5. Tick **Show Thought**, compile and play.
+
+That is all. It stands about until it sees or hears you, chases you, searches when it loses you, and goes home when it gives up. A Maze Enemy attacks by itself when it touches you. If one gets in your way, walk into it: you shove it aside.
+
+### Step 2: choose how clever
+
+| | Dim | Average | Cunning |
+|---|---|---|---|
+| Sees | not far, a narrow view | normal | far, a wide view |
+| Reacts | slowly | in a moment | at once |
+| Out of sight | forgets you at once | remembers 5 seconds and searches | remembers 20 seconds and searches widely |
+| Its route | wanders off the best way, plans only a little | some way of its own | the best way, round the far side of other hunters |
+
+To make your own, duplicate a profile and change its numbers. Hunters that share a profile still take different routes: each has its own taste in routes.
+
+### Step 3: let the player be heard
+
+1. Open your player Blueprint and add a **Hunter Target** component.
+2. Now running makes footsteps hunters can hear. Moving slowly is sneaking, and silent.
+3. Lower its **Visibility** to make the player harder to see: crouching, in the dark, under a cloak.
+
+Anything else can make a noise with the **Report Noise** node: a door slamming, a dropped coin, a shot. The noise does not know who is listening. Each hunter decides for itself whether it heard it.
+
+### What a hunter is thinking
+
+| It thinks | Because |
+|---|---|
+| Nothing to do. | Nothing to hunt. Set **When Idle** to make it wander or patrol instead. |
+| What was that? | It has just seen something, and is taking it in. |
+| I can see you! | It is chasing you. |
+| You were here a moment ago... | It lost sight of you and is going to where you were. |
+| I heard footsteps over there. | It is going to look. |
+| Where are you hiding? | It is searching round where it lost you. |
+| Never mind. | It has given up, and will go home. |
+| That way's shut. Another way, then. | A locked door or something else is in its way. |
+
+On the Hunter Seeker, tick **Show Route** to see its route and **Show Search** to watch A\* at work. On the Hunter Senses, tick **Show Senses** to see what it can see and hear.
+
+### Doors and levels
+
+- **Doors.** A hunter asks a **Maze Door** in its way whether it may pass. A locked door says no and the hunter goes another way; an unlocked one opens. For your own door, give its Blueprint a function called **HunterCanPass** with an Actor input and a Boolean output.
+- **Levels.** Room Levels and Mazes tell hunters whenever their walls change. If your own Blueprint moves walls, call **Tell Hunters Level Changed** afterwards.
+
+### Trying it without a Blueprint
+
+| Command | What it does |
+|---|---|
+| Hunter.ShowGrid | Show where hunters think they can walk. |
+| Hunter.ShowPath | Plan a route from you to where you are looking, and draw it with every cell A* looked at. |
+| Hunter.ShowPath 1 7 | The same, with route personality 1 and taste number 7. Try other numbers for other routes. |
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| Nothing happens when it sees you | It needs both a Hunter Senses and a Hunter Seeker. |
+| It never sees you | Its view may be blocked, or you are out of range. Tick Show Senses to see its cone. |
+| It walks into a wall | Type Hunter.ShowGrid. If the floor there has no dots, the grid thinks nobody can stand there. |
+| It stands still saying "Got you!" | It has caught you, and stands there rather than pinning you to the wall. |
+| It stops at a door | The door is locked. Unlock it, or give the hunter another way. |
+| They all take the same route | Raise Route Variety in the profile. |
+
+Every setting, node and the A\* code itself are described in **[Plugins/Hunter/README.md](Plugins/Hunter/README.md)**.
+
 ## Quick reference
 
 The letters are in [the table in Part 1](#the-letters).
@@ -605,8 +711,9 @@ The letters are in [the table in Part 1](#the-letters).
 ## More documentation
 
 - [Level Building Guide (PDF)](Documentation/Level%20Building%20Guide.pdf): this guide as a printable handout, with two extra diagrams.
-- [Class design](Documentation/Class%20Design.md): every class in both plugins, how they fit together, and why they are built that way, with diagrams. Read this to learn structured, object-oriented design from the code.
+- [Class design](Documentation/Class%20Design.md): every class in the three plugins, how they fit together, and why they are built that way, with diagrams. Read this to learn structured, object-oriented design from the code.
 - [Player Tracker](Plugins/PlayerTracker/README.md): a second, self-contained plugin that records where the player goes and what they do, and plays it back.
+- [Hunter](Plugins/Hunter/README.md): a third self-contained plugin, of enemies that sense the player and find their way with A*, each in its own way.
 - [Plugin reference](Plugins/MazeGenerator/README.md): every setting and Blueprint node, plus the plugin's other features, such as generated mazes and locks and keys.
 
 ## Licence

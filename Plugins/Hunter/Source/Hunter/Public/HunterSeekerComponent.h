@@ -239,6 +239,8 @@ private:
 	FVector ProgressFrom = FVector::ZeroVector;
 	float ProgressCheckAt = 0.f;
 	float WaitForDoorUntil = 0.f;
+	TWeakObjectPtr<AActor> LastAsked;
+	float LastAskedAt = -100.f;
 	float StaggerUntil = 0.f;
 	FRandomStream Random;
 };

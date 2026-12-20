@@ -501,7 +501,10 @@ void UHunterSeekerComponent::Walk(float DeltaSeconds)
 
 	// A new plan when asked for, or now and then when the goal has moved.
 	SincePlan += DeltaSeconds;
-	if (bNeedPlan || (SincePlan >= Behaviour.ThinkEvery && FVector::Dist(Goal, PlannedGoal) > 50.f))
+	// A route that stops short is tried again every couple of seconds too: a door may have opened, or a way
+	// found shut may have had time to clear.
+	if (bNeedPlan || (SincePlan >= Behaviour.ThinkEvery && FVector::Dist(Goal, PlannedGoal) > 50.f)
+		|| (!Path.bReachesGoal && SincePlan >= FMath::Max(Behaviour.ThinkEvery, 2.f)))
 	{
 		Plan();
 	}
@@ -622,8 +625,13 @@ void UHunterSeekerComponent::Unstick()
 	{
 		bool bHasAnswer = false;
 		const bool bMayPass = UHunterLibrary::AskHunterCanPass(InTheWay, Pawn, bHasAnswer);
-		if (bHasAnswer && bMayPass)
+		// Told yes, but still stuck on it a moment ago? Then it is open and in the way (a door leaf swung against
+		// the wall, say), so go round it like anything else.
+		const bool bAskedBefore = InTheWay == LastAsked.Get() && Clock - LastAskedAt < 6.f;
+		if (bHasAnswer && bMayPass && !bAskedBefore)
 		{
+			LastAsked = InTheWay;
+			LastAskedAt = Clock;
 			WaitForDoorUntil = Clock + 2.f;   // Give it time to open.
 			SetThought(TEXT("Let me through."));
 			return;

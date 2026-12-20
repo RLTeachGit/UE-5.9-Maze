@@ -111,6 +111,7 @@ public:
 	UFUNCTION() void Died(AMazeCharacter* Character, AActor* KilledBy) { Heard.Add(TEXT("died")); }
 	UFUNCTION() void Revived(AMazeCharacter* Character) { Heard.Add(TEXT("revived")); }
 	UFUNCTION() void Collected(AMazeCharacter* Character, AMazePickup* Pickup) { Heard.Add(TEXT("collected")); }
+	UFUNCTION() void ViewChanged(AMazeCharacter* Character, EMazeView NewView) { Heard.Add(FString::Printf(TEXT("view:%d"), (int32)NewView)); }
 	UFUNCTION() void Attacked(AMazeEnemy* Enemy, AMazeCharacter* Target, float HealthLost) { Heard.Add(FString::Printf(TEXT("attacked:%.0f"), HealthLost)); }
 	UFUNCTION() void EnemyHealth(AMazeEnemy* Enemy, float NewHealth, float Change) { Heard.Add(FString::Printf(TEXT("enemyhealth:%.0f:%.0f"), NewHealth, Change)); }
 	UFUNCTION() void EnemyDied(AMazeEnemy* Enemy, AActor* KilledBy) { Heard.Add(TEXT("enemydied")); }

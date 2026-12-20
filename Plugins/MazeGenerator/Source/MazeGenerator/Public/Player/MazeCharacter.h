@@ -12,6 +12,10 @@
 #include "MazeCharacter.generated.h"
 
 class UCameraComponent;
+class USpringArmComponent;
+class UStaticMeshComponent;
+class UMaterialInterface;
+class UMaterialParameterCollection;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
@@ -22,12 +26,14 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnMazeHealthChanged, AMazeCharac
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMazeCharacterDied, AMazeCharacter*, Character, AActor*, KilledBy);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMazeCharacterRevived, AMazeCharacter*, Character);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMazeCollected, AMazeCharacter*, Character, AMazePickup*, Pickup);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMazeViewChanged, AMazeCharacter*, Character, EMazeView, NewView);
 
 /**
- * A first-person player for walking around a maze.
+ * The player for walking around a maze, seen in first person, third person, top down or isometric.
  * It has a capsule collider and walks on the floor, so it cannot fly over or pass through walls.
  *
  * Controls need no setup: WASD or arrow keys to move, mouse to look, Space to jump, and a gamepad's two sticks.
+ * V moves to the next view, and Q and E turn the top down and isometric views.
  * To use it, set the level's Game Mode to Maze Game Mode, or set this as the Default Pawn Class in your own game mode.
  *
  * Other things in the level tell the player what they do to it, so the player never needs to know what kinds
@@ -71,6 +77,115 @@ public:
 	/** Changes the look settings while the game is running, for example from an options menu. */
 	UFUNCTION(BlueprintCallable, Category = "Maze Character")
 	void SetLookSettings(const FMazeLookSettings& NewSettings);
+
+	// ----- View -----------------------------------------------------------------------------------------
+
+	/**
+	 * Take the view from Project Settings > Plugins > Maze Generator, so every level starts the same way.
+	 * Untick to give this character its own View below.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	bool bUseProjectView = true;
+
+	/** How this character sees the game. Only used when Use Project View is off. Set View changes it while playing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (EditCondition = "!bUseProjectView"))
+	EMazeView View = EMazeView::FirstPerson;
+
+	/** Let the V key (or clicking in the right stick) move to the next view while playing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	bool bAllowViewSwitching = true;
+
+	/** Third person: how far behind the player the camera sits. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "50.0", UIMax = "1500.0"))
+	float ThirdPersonDistance = 350.f;
+
+	/** Third person: how high above the middle of the player the camera looks from. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (UIMin = "0.0", UIMax = "300.0"))
+	float ThirdPersonHeight = 80.f;
+
+	/** Top down: how high above the player the camera is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "200.0", UIMax = "5000.0"))
+	float TopDownHeight = 1400.f;
+
+	/** Top down: which way is up the screen, in degrees. 0 is along the level's X. Q and E add or take away 90. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	float TopDownTurn = 0.f;
+
+	/** Isometric: how far from the player the camera is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "200.0", UIMax = "6000.0"))
+	float IsometricDistance = 2200.f;
+
+	/** Isometric: how steeply the camera looks down, in degrees. 90 is straight down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "10.0", ClampMax = "89.0"))
+	float IsometricAngle = 50.f;
+
+	/** Isometric: which side the camera looks from, in degrees. Q and E add or take away 90. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	float IsometricTurn = 45.f;
+
+	/** Isometric: the camera's field of view. A narrow one makes far walls look the same size as near ones. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "5.0", ClampMax = "120.0"))
+	float IsometricFieldOfView = 35.f;
+
+	/**
+	 * In every view but first person, hide the roof and any floor above the player's head, so the camera can see
+	 * down to the player. A Room Level's roof and upper floors are already tagged; for a level built by hand, tag
+	 * a roof or ceiling hide_in_playback and each part of an upper floor hide_above_in_playback (the same tags the
+	 * Player Tracker uses). Hidden parts still block, so nothing falls through.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	bool bHideWhatIsAbove = true;
+
+	/**
+	 * In every view but first person, cut a soft hole in any wall between the camera and the player, so the player
+	 * and the enemies near it are always in view. Works on walls whose material uses MF_MazeSeeThrough: a Room
+	 * Level's and a Maze's walls do unless you give them a Wall Material of your own.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	bool bSeeThroughWalls = true;
+
+	/** How big the hole is: its radius round the line from the camera to the player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View", meta = (ClampMin = "20.0", UIMax = "600.0"))
+	float SeeThroughSize = 150.f;
+
+	/** Show the plain body in the views from outside. Turn off once you have given the player a mesh of its own. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	bool bShowDefaultBody = true;
+
+	/** The colour of the plain body. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze Character|View")
+	FLinearColor BodyColor = FLinearColor(0.08f, 0.3f, 0.9f);
+
+	/** The view in use: the project's, or this character's own, or the last one Set View chose. */
+	UFUNCTION(BlueprintPure, Category = "Maze Character|View")
+	EMazeView GetView() const;
+
+	/** Change the view, for example from an options menu. The camera, the keys and the body all follow. */
+	UFUNCTION(BlueprintCallable, Category = "Maze Character|View")
+	void SetView(EMazeView NewView);
+
+	/** Move to the next view: first person, third person, top down, isometric, then round again. The V key calls this. */
+	UFUNCTION(BlueprintCallable, Category = "Maze Character|View")
+	void NextView();
+
+	/** Turn the top down or isometric view by 90 degrees to the left (Q) or right (E). */
+	UFUNCTION(BlueprintCallable, Category = "Maze Character|View")
+	void TurnViewAround(bool bClockwise);
+
+	/** Brings the camera and body up to date. Call it after changing the view settings or Body Color yourself. */
+	UFUNCTION(BlueprintCallable, Category = "Maze Character|View")
+	void RefreshView();
+
+	/**
+	 * Which way "forward" is for walking in the view in use: where you look in first person, away from the
+	 * camera in third person, up the screen from above. Flat, and one long.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Maze Character|View")
+	FVector GetWalkForward() const;
+
+	/** Fires when the view changes. */
+	UPROPERTY(BlueprintAssignable, Category = "Maze Character|View")
+	FOnMazeViewChanged OnViewChanged;
 
 	// ----- Health, hits and pickups ---------------------------------------------------------------------
 
@@ -211,12 +326,39 @@ public:
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void NotifyControllerChanged() override;
+	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Hides the roof and the floors above the player's head, or shows them again in first person. Runs by itself a few times a second. */
+	void UpdateHiddenAbove();
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze Character")
 	TObjectPtr<UCameraComponent> Camera;
+
+	/** Holds the camera behind or above the player in the views from outside. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze Character|View")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	/** Holds the plain body. Add your own mesh under it, or anywhere, and untick Show Default Body. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Maze Character|View")
+	TObjectPtr<USceneComponent> Visuals;
+
+	UPROPERTY(VisibleAnywhere, Category = "Maze Character|View")
+	TObjectPtr<UStaticMeshComponent> Body;
+
+	UPROPERTY(VisibleAnywhere, Category = "Maze Character|View")
+	TObjectPtr<UStaticMeshComponent> BodyTop;
+
+	UPROPERTY(VisibleAnywhere, Category = "Maze Character|View")
+	TObjectPtr<UStaticMeshComponent> BodyBottom;
+
+	/** A dark band at eye height, so you can see which way the player faces from above. */
+	UPROPERTY(VisibleAnywhere, Category = "Maze Character|View")
+	TObjectPtr<UStaticMeshComponent> Visor;
 
 private:
 	/** Makes the character dead: stops it where it stands and runs Died. */
@@ -244,6 +386,51 @@ private:
 	void OnLookStick(const FInputActionValue& Value);
 	void OnJumpPressed(const FInputActionValue& Value);
 	void OnJumpReleased(const FInputActionValue& Value);
+	void OnNextView(const FInputActionValue& Value);
+	void OnTurnLeft(const FInputActionValue& Value);
+	void OnTurnRight(const FInputActionValue& Value);
+
+	/** How high the eyes are above the middle of the capsule, and the field of view in every view but isometric. */
+	static constexpr float EyeHeight = 64.f;
+	static constexpr float FirstPersonFieldOfView = 90.f;
+
+	/** Which way "right" is for walking in the view in use. */
+	FVector GetWalkRight() const;
+
+	/** True in the top down and isometric views, where the camera stays still and the player walks across the screen. */
+	bool IsViewFromAbove() const;
+
+	/**
+	 * True while the game is seen through this character's own camera. Something else may take the view for a
+	 * while, such as the Player Tracker's playback; then the holes and hiding are paused, as they belong to this camera.
+	 */
+	bool IsSeenThroughMe() const;
+
+	/** Tells the wall material where the camera and the player are, or that the hole is off. */
+	void UpdateSeeThrough(bool bOn);
+
+	/** The values the wall material reads: MPC_MazeView in the plugin's Materials folder. */
+	UPROPERTY()
+	TObjectPtr<UMaterialParameterCollection> ViewCollection;
+
+	/** Shows everything Update Hidden Above hid. */
+	void ShowHiddenAbove();
+
+	/** Parts tagged as a roof or an upper floor, found now and then rather than every time. */
+	TArray<TWeakObjectPtr<USceneComponent>> RoofParts;
+	TArray<TWeakObjectPtr<USceneComponent>> FloorParts;
+	double NextPartSearchTime = 0.0;
+
+	/** What this character hid, so only those are shown again. Hidden In Game is used, which the Player Tracker leaves alone. */
+	TSet<TWeakObjectPtr<USceneComponent>> HiddenByView;
+
+	FTimerHandle HiddenAboveTimer;
+
+	/** The view the camera was last set up for, so a change can be noticed. */
+	EMazeView AppliedView = EMazeView::FirstPerson;
+	bool bViewApplied = false;
+
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> BodyMaterial;
 
 	UPROPERTY(Transient) TObjectPtr<UInputMappingContext> MappingContext;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ForwardAction;
@@ -254,4 +441,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> MouseLookAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LookStickAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> JumpAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> NextViewAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> TurnLeftAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> TurnRightAction;
 };

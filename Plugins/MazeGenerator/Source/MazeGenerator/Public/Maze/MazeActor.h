@@ -90,9 +90,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Look")
 	TObjectPtr<UStaticMesh> FloorMesh;
 
-	/** Optional material for the walls. Leave empty to use the mesh's own material. */
+	/**
+	 * Material for the walls. Leave empty for M_MazeWall, the plain grid that opens up between the camera and the
+	 * player in a Maze Character's views from outside. A material of your own opens up too if it uses MF_MazeSeeThrough.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Look")
 	TObjectPtr<UMaterialInterface> WallMaterial;
+
+	/** The wall material used when Wall Material is empty: M_MazeWall. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> DefaultWallMaterial;
 
 	/** Optional material for the floor. Leave empty to use the mesh's own material. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Maze|Look")

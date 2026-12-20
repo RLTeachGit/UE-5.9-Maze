@@ -40,6 +40,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Maze|File", meta = (WorldContext = "WorldContextObject", DefaultToSelf = "WorldContextObject"))
 	static UMazeGrid* ImportMazeFromFile(UObject* WorldContextObject, const FString& FileName, FMazeBuildSettings& Settings, bool& bSuccess);
 
+	/**
+	 * Tell any hunters (from the Hunter plugin) that the walls have changed, so they look at the level again.
+	 * Room Levels and Mazes do it themselves whenever they build. It finds the hunter grid by name, so Maze
+	 * Generator does not need the Hunter plugin: without it, this does nothing. Returns true if there were hunters to tell.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Maze", meta = (WorldContext = "WorldContextObject", DefaultToSelf = "WorldContextObject"))
+	static bool TellHuntersLevelChanged(const UObject* WorldContextObject);
+
 	/** Turn a file name into the full path used by the export and import nodes. */
 	UFUNCTION(BlueprintPure, Category = "Maze|File")
 	static FString GetMazeFilePath(const FString& FileName);

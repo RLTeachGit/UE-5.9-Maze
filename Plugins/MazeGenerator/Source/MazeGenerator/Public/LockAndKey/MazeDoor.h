@@ -182,6 +182,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Door")
 	UMazeDoorMoverComponent* GetMover() const { return Mover; }
 
+	/**
+	 * Asked by a hunter (from the Hunter plugin) that a door is in the way of: may it pass? A locked door says
+	 * no. An unlocked one says yes, and opens away from the hunter if it is shut. The name is agreed with the
+	 * Hunter plugin, so neither plugin needs the other. Override it in a door Blueprint for your own rules:
+	 * only guards may pass, say, or a door that never lets hunters through.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "Door")
+	bool HunterCanPass(AActor* Hunter);
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 protected:

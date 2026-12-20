@@ -16,6 +16,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Subsystems/WorldSubsystem.h"
 
 namespace MazeFile
 {
@@ -278,4 +281,24 @@ FTransform UMazeLibrary::GetFloorSlabTransform(const UMazeGrid* Grid, const USta
 	const int32 Height = Grid ? Grid->GetHeight() : 1;
 	const FVector Bottom((Width - 1) * CellSize * 0.5, (Height - 1) * CellSize * 0.5, -FloorThickness);
 	return FitMeshToBox(Mesh, FVector(Width * CellSize, Height * CellSize, FloorThickness), Bottom, FRotator::ZeroRotator);
+}
+
+bool UMazeLibrary::TellHuntersLevelChanged(const UObject* WorldContextObject)
+{
+	// Agreed names, not a dependency: the Hunter plugin's grid is a world subsystem called HunterGrid with a
+	// function called Rebuild. If the plugin is not there, the class is not found and nothing happens.
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	UClass* GridClass = FindObject<UClass>(FTopLevelAssetPath(TEXT("/Script/Hunter"), TEXT("HunterGrid")));
+	if (!World || !GridClass || !GridClass->IsChildOf(UWorldSubsystem::StaticClass()))
+	{
+		return false;
+	}
+	UWorldSubsystem* Grid = World->GetSubsystemBase(GridClass);
+	UFunction* Rebuild = Grid ? Grid->FindFunction(TEXT("Rebuild")) : nullptr;
+	if (!Rebuild || Rebuild->ParmsSize > 0)
+	{
+		return false;
+	}
+	Grid->ProcessEvent(Rebuild, nullptr);
+	return true;
 }

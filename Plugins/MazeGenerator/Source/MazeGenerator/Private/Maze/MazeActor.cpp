@@ -63,6 +63,9 @@ AMazeActor::AMazeActor()
 	EndMarkerBeacon = MakeMarkerPart(TEXT("EndMarkerBeacon"));
 	MarkerMaterial = AMazeMarker::FindDefaultMarkerMaterial();
 
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SeeThroughWall(TEXT("/MazeGenerator/Materials/M_MazeWall.M_MazeWall"));
+	DefaultWallMaterial = SeeThroughWall.Succeeded() ? SeeThroughWall.Object : nullptr;
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMesh.Succeeded())
 	{
@@ -331,6 +334,8 @@ void AMazeActor::ShowGrid(UMazeGrid* GridToShow)
 	}
 	UpdateSolutionPathLine();
 	UpdateMarkers();
+	// New walls: any hunters must look at the level again.
+	UMazeLibrary::TellHuntersLevelChanged(this);
 }
 
 void AMazeActor::SetShowStartAndEndMarkers(bool bShow)
@@ -399,6 +404,8 @@ void AMazeActor::UpdateSolutionPathLine()
 
 void AMazeActor::NotifyFinished()
 {
+	// Walls came down one by one as it was made; now it is finished, hunters must look at it again.
+	UMazeLibrary::TellHuntersLevelChanged(this);
 	ReceiveGenerationFinished(Grid);
 	OnGenerationFinished.Broadcast(Grid);
 }
@@ -456,7 +463,7 @@ void AMazeActor::BuildVisuals_Implementation(UMazeGrid* GridToShow)
 
 	// Walls and corner posts share one instanced component, so thousands of pieces draw cheaply.
 	WallInstances->SetStaticMesh(WallMesh);
-	WallInstances->SetMaterial(0, WallMaterial);
+	WallInstances->SetMaterial(0, WallMaterial ? WallMaterial.Get() : DefaultWallMaterial.Get());
 	if (WallMesh)
 	{
 		const TArray<FMazeWallSegment> Segments = GridToShow->GetWallSegments(CellSize, WallThickness);

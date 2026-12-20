@@ -775,6 +775,13 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 		Storey->RegisterComponent();
 		return Storey;
 	};
+	// Hidden for now by something else's own switch, as a Maze Character's view does with Hidden In Game:
+	// playback must still hide it its own way, in case the other lets it show while playback runs.
+	USceneComponent* HiddenByAView = NewObject<USceneComponent>(House);
+	HiddenByAView->ComponentTags.Add(TEXT("hide_in_playback"));
+	HiddenByAView->SetupAttachment(House->GetRootComponent());
+	HiddenByAView->RegisterComponent();
+	HiddenByAView->SetHiddenInGame(true);
 	USceneComponent* Upstairs = AddStorey(300.0);
 	USceneComponent* Basement = AddStorey(-300.0);
 	AActor* Wall = SpawnWithRoot(World);
@@ -814,6 +821,7 @@ bool FPlayerTrackerPlaybackTest::RunTest(const FString&)
 
 		TestTrue(TEXT("A tagged actor is hidden"), Roof->IsHidden());
 		TestFalse(TEXT("A tagged part is hidden"), Ceiling->IsVisible());
+		TestFalse(TEXT("A tagged part hidden another way is hidden by playback too"), HiddenByAView->GetVisibleFlag());
 		TestFalse(TEXT("A floor above the ghost is hidden"), Upstairs->IsVisible());
 		TestTrue(TEXT("A floor below the ghost is not"), Basement->IsVisible());
 		TestFalse(TEXT("The actor it belongs to is not"), House->IsHidden());
