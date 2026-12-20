@@ -138,8 +138,13 @@ void AMazeDoor::RebuildDoor()
 
 	// ---- Hinges: two close together near the top, one lower down and one near the bottom.
 	TArray<FTransform> Hinges;
+	const bool bHinged = Opening == EMazeDoorOpening::Swing || Opening == EMazeDoorOpening::Custom;
 	for (const double Fraction : { 0.84, 0.72, 0.45, 0.10 })
 	{
+		if (!bHinged)
+		{
+			break;   // A sliding door has none.
+		}
 		const double Middle = LeafBottom + (LeafTop - LeafBottom) * Fraction;
 		Hinges.Add(Box(FVector(-HalfThick - 1.5, HingeY - 1.5, Middle - 6.0), FVector(HalfThick + 1.5, HingeY + 1.5, Middle + 6.0)));
 	}
@@ -177,15 +182,42 @@ void AMazeDoor::RebuildDoor()
 	Metal.Add(Box(FVector(-HalfThick - 0.4, LeafLeft, LeafBottom), FVector(HalfThick + 0.4, LeafRight, LeafBottom + 3.0)));
 	const double HandleZ = FMath::Clamp<double>(HandleHeight, LeafBottom + 12.0, LeafTop - 12.0);
 	const double HandleEdge = bHingeOnLeft ? LeafRight : LeafLeft;
-	const double PlateY = HandleEdge - HandleSign * 9.0;   // The middle of the back plate, in from the edge.
-	Metal.Add(Box(FVector(-HalfThick - 1.0, PlateY - 2.5, HandleZ - 9.0), FVector(HalfThick + 1.0, PlateY + 2.5, HandleZ + 9.0)));
-	// The levers point back towards the hinges.
-	const double LeverEnd = PlateY - HandleSign * 14.0;
-	for (const double Face : { -1.0, 1.0 })
+	const double PlateY = HandleEdge - HandleSign * 9.0;   // The middle of the handle, in from the edge.
+	if (bHinged)
 	{
-		const double Near = Face * (HalfThick + 1.0);
-		const double Far = Face * (HalfThick + 4.0);
-		Metal.Add(Box(FVector(FMath::Min(Near, Far), FMath::Min(PlateY, LeverEnd), HandleZ + 2.0), FVector(FMath::Max(Near, Far), FMath::Max(PlateY, LeverEnd), HandleZ + 4.5)));
+		// A lever handle: a back plate through the door, and a lever on each face pointing back towards the hinges.
+		Metal.Add(Box(FVector(-HalfThick - 1.0, PlateY - 2.5, HandleZ - 9.0), FVector(HalfThick + 1.0, PlateY + 2.5, HandleZ + 9.0)));
+		const double LeverEnd = PlateY - HandleSign * 14.0;
+		for (const double Face : { -1.0, 1.0 })
+		{
+			const double Near = Face * (HalfThick + 1.0);
+			const double Far = Face * (HalfThick + 4.0);
+			Metal.Add(Box(FVector(FMath::Min(Near, Far), FMath::Min(PlateY, LeverEnd), HandleZ + 2.0), FVector(FMath::Max(Near, Far), FMath::Max(PlateY, LeverEnd), HandleZ + 4.5)));
+		}
+	}
+	else
+	{
+		// A sliding door has a pull bar on each face, standing off the door on two short posts. It runs up and
+		// down on a door that slides sideways and across on one that slides up: square to the way you pull.
+		const bool bUpright = Opening == EMazeDoorOpening::SlideSideways;
+		const double HalfLong = FMath::Min(15.0, (bUpright ? LeafTop - LeafBottom : LeafRight - LeafLeft) * 0.2);
+		const double BarY = bUpright ? PlateY : 0.0;
+		const double BarZ = bUpright ? HandleZ : FMath::Clamp<double>(HandleZ, LeafBottom + 6.0, FMath::Max(LeafBottom + 6.0, (bHasWindow ? PaneBottom : LeafTop) - 8.0));
+		// Half the bar's size across the door (Y) and up it (Z).
+		const FVector2D Half = bUpright ? FVector2D(1.0, HalfLong) : FVector2D(HalfLong, 1.0);
+		const FVector2D Post = bUpright ? FVector2D(0.0, HalfLong - 2.5) : FVector2D(HalfLong - 2.5, 0.0);
+		for (const double Face : { -1.0, 1.0 })
+		{
+			const double Near = Face * HalfThick;
+			const double Mid = Face * (HalfThick + 2.5);
+			const double Far = Face * (HalfThick + 4.5);
+			Metal.Add(Box(FVector(FMath::Min(Mid, Far), BarY - Half.X, BarZ - Half.Y), FVector(FMath::Max(Mid, Far), BarY + Half.X, BarZ + Half.Y)));
+			for (const double End : { -1.0, 1.0 })
+			{
+				const FVector2D At(BarY + Post.X * End, BarZ + Post.Y * End);
+				Metal.Add(Box(FVector(FMath::Min(Near, Mid), At.X - 1.0, At.Y - 1.0), FVector(FMath::Max(Near, Mid), At.X + 1.0, At.Y + 1.0)));
+			}
+		}
 	}
 
 	const auto Fill = [](UInstancedStaticMeshComponent* Parts, const TArray<FTransform>& Transforms)
@@ -215,9 +247,19 @@ void AMazeDoor::RebuildDoor()
 	Glass->SetVisibility(bHasWindow && GlassMaterial != nullptr);
 	Glass->SetCollisionEnabled(bHasWindow && bGlassBlocks ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 
-	// ---- Swing: round the hinge side, a quarter turn into the room or out of it.
-	if (Mover)
+	// ---- Opening: sliding by its own size, which is just enough to clear the doorway...
+	if (Mover && (Opening == EMazeDoorOpening::SlideSideways || Opening == EMazeDoorOpening::SlideUp))
 	{
+		Mover->Mode = EMazeDoorMode::Slide;
+		Mover->Distance = 0.f;
+		Mover->Direction = Opening == EMazeDoorOpening::SlideUp ? EMazeDoorDirection::Up
+			: bHingeOnLeft ? EMazeDoorDirection::Left : EMazeDoorDirection::Right;
+	}
+	// ---- ...or swinging round the hinge side, a quarter turn into the room or out of it.
+	else if (Mover && Opening == EMazeDoorOpening::Swing)
+	{
+		Mover->Mode = EMazeDoorMode::Rotate;
+		Mover->Axis = EMazeDoorAxis::Z;
 		Mover->Hinge = bHingeOnLeft ? EMazeDoorSide::Left : EMazeDoorSide::Right;
 		const float Turn = FMath::Abs(Mover->Angle) > 0.f ? FMath::Abs(Mover->Angle) : 90.f;
 		// With the hinge on the left a plus angle swings into the room; on the right it is the other way round.

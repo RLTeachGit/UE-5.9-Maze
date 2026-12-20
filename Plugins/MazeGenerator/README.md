@@ -204,12 +204,14 @@ Suggested content layout, already created in this project: `Content/LockAndKey/L
 | Glass Material | none | What the pane is made of. Use a translucent material. With none, the pane is not drawn. |
 | Glass Blocks | on | The pane stops the player and missiles, drawn or not. |
 | Door Color / Frame Color / Metal Color | greys | Metal is the handle, hinges and bottom plate. Colours look much lighter in a bright level than in the picker. |
-| Hinge On Left | on | Left as seen from inside the room. The handle goes on the other side. |
+| Opening | Swing | **Swing** on its hinges, **Slide Sideways** into the wall, **Slide Up** like a shutter, or **Custom** to set the Mover up yourself. Sliding doors have no hinges, and a pull bar in place of the lever handle. |
+| Hinge On Left | on | Left as seen from inside the room. The handle goes on the other side. A door that slides sideways slides towards this side. |
 | Opens Into Room | on | Off swings out of the room. Only used when nobody in particular opened the door: unlocked by someone, it swings away from them. |
 | Handle Height | 100 | Height of the handle above the floor. |
 
 - **It is not stretched.** When a Room Level fits it to a doorway it lays every part out again at the new size (**Set Opening Size**), so a double-width doorway gets a wider door with the same handle, frame and window.
-- **To open it another way,** select its **Mover** component in a Blueprint child and change the Mode to Slide or Scale, or the Duration.
+- **Sliding doors cannot trap anyone.** A door that slides sideways goes into the wall beside the doorway, and one that slides up goes above it, so neither sweeps across the floor.
+- **To open it another way,** set Opening to **Custom**, then select its **Mover** component in a Blueprint child and set it up as you like, for example Mode Scale. The other Opening choices set the Mover's Mode and direction for you; its Duration and Smooth are always yours to change.
 - **After changing a setting from a Blueprint at run time,** call **Rebuild Door**.
 - **Sounds:** select the Mover and add its **On Started Opening** event.
 

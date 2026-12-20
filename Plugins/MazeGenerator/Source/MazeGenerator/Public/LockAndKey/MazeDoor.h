@@ -16,6 +16,20 @@ class UStaticMesh;
 class UMaterialInterface;
 class UMazeDoorMoverComponent;
 
+/** How a Maze Door opens. */
+UENUM(BlueprintType)
+enum class EMazeDoorOpening : uint8
+{
+	/** Swings on its hinges. */
+	Swing,
+	/** Slides sideways into the wall, towards the side the hinges would be on. It has no hinges. */
+	SlideSideways,
+	/** Slides straight up, like a shutter. It has no hinges. */
+	SlideUp,
+	/** Leaves the Mover component alone, so you can set it up yourself. */
+	Custom UMETA(DisplayName = "Custom (set up the Mover yourself)")
+};
+
 /**
  * A ready-made door: a painted steel door in a frame, with a glass window, a handle and hinges.
  * It is a Maze Lock, so it stays shut until the right key is used, then swings open by itself.
@@ -95,7 +109,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
 	FLinearColor MetalColor = FLinearColor(0.22f, 0.22f, 0.24f);
 
-	/** Put the hinges on the left, as seen from inside the room. Off puts them on the right. The handle goes on the other side. */
+	/** How the door opens: swinging on its hinges, or sliding sideways or upwards. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
+	EMazeDoorOpening Opening = EMazeDoorOpening::Swing;
+
+	/**
+	 * Put the hinges on the left, as seen from inside the room. Off puts them on the right. The handle goes on the other side.
+	 * A door that slides sideways slides towards this side.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Look")
 	bool bHingeOnLeft = true;
 

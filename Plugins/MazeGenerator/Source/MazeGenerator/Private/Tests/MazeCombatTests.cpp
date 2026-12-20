@@ -640,6 +640,42 @@ bool FMazeReadyMadeDoorTest::RunTest(const FString&)
 	Door->GetMover()->Close();
 	Door->GetMover()->OpenAwayFrom(Inside);
 	TestTrue(TEXT("and from the other side"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X > 20.0);
+	Door->GetMover()->Close();
+
+	// A sliding door: no hinges, and it slides by its own size towards the hinge side, or straight up.
+	const FBox Shut = BoxOf(Parts(TEXT("LeafParts")));
+	Door->Opening = EMazeDoorOpening::SlideSideways;
+	Door->RebuildDoor();
+	TestEqual(TEXT("a sliding door has no hinges"), Parts(TEXT("HingeParts"))->GetInstanceCount(), 0);
+	TestEqual(TEXT("and a pull bar on two posts on each face, not a lever"), Parts(TEXT("MetalParts"))->GetInstanceCount(), 7);
+	FBox Pull = BoxOf(Parts(TEXT("MetalParts")));
+	TestTrue(TEXT("the pull stands off the door but stays inside the wall"), Pull.Max.X > 5.0 && Pull.Max.X < Door->FrameDepth * 0.5 && Pull.Min.X > -Door->FrameDepth * 0.5);
+	TestTrue(TEXT("the mover is set to slide left"), Door->GetMover()->Mode == EMazeDoorMode::Slide && Door->GetMover()->Direction == EMazeDoorDirection::Left);
+	Door->ForceUnlock(Inside);
+	FBox Slid = BoxOf(Parts(TEXT("LeafParts")));
+	TestTrue(TEXT("slid clear of the doorway, into the wall"), Slid.Max.Y <= Shut.Min.Y + 0.1 && FMath::IsNearlyEqual(Slid.GetCenter().X, Shut.GetCenter().X, 0.1) && FMath::IsNearlyEqual(Slid.Min.Z, Shut.Min.Z, 0.1));
+	TestTrue(TEXT("the frame stays"), FMath::IsNearlyEqual(BoxOf(Parts(TEXT("FrameParts"))).GetCenter().Y, 0.0, 0.1));
+	Door->Relock();
+	TestTrue(TEXT("and slides back"), BoxOf(Parts(TEXT("LeafParts"))).Min.Equals(Shut.Min, 0.1));
+	Door->bHingeOnLeft = false;
+	Door->RebuildDoor();
+	TestTrue(TEXT("or to the right"), Door->GetMover()->Direction == EMazeDoorDirection::Right);
+	Door->Opening = EMazeDoorOpening::SlideUp;
+	Door->RebuildDoor();
+	Door->ForceUnlock(Inside);
+	Slid = BoxOf(Parts(TEXT("LeafParts")));
+	TestTrue(TEXT("slides up clear of the doorway"), Slid.Min.Z >= Shut.Max.Z - 0.1 && FMath::IsNearlyEqual(Slid.GetCenter().Y, Shut.GetCenter().Y, 0.1));
+	Door->Relock();
+
+	// Custom leaves the mover as it was set; Swing puts the hinges and the turn back.
+	Door->Opening = EMazeDoorOpening::Custom;
+	Door->GetMover()->Mode = EMazeDoorMode::Scale;
+	Door->RebuildDoor();
+	TestTrue(TEXT("custom keeps the mover's own settings"), Door->GetMover()->Mode == EMazeDoorMode::Scale && Parts(TEXT("HingeParts"))->GetInstanceCount() == 4);
+	Door->Opening = EMazeDoorOpening::Swing;
+	Door->RebuildDoor();
+	TestTrue(TEXT("swing puts it back"), Door->GetMover()->Mode == EMazeDoorMode::Rotate && Door->GetMover()->Axis == EMazeDoorAxis::Z && Parts(TEXT("HingeParts"))->GetInstanceCount() == 4);
+	TestEqual(TEXT("and the lever handle"), Parts(TEXT("MetalParts"))->GetInstanceCount(), 4);
 	return true;
 }
 
