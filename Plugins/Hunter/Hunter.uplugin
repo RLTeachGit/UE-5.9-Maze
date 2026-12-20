@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "Hunter",
+	"Description": "Enemies that notice the player with senses such as sight and hearing, and find their way to them with A*, each in its own way. Works in any level, with no navigation mesh. Made for Blueprints.",
+	"Category": "Gameplay",
+	"CreatedBy": "Richard Leinfellner",
+	"CanContainContent": true,
+	"IsBetaVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "Hunter",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}
