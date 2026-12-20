@@ -125,6 +125,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Rotate", meta = (EditCondition = "Mode == EMazeDoorMode::Rotate"))
 	EMazeDoorSide Hinge = EMazeDoorSide::Left;
 
+	/**
+	 * Swing away from whoever opens the door, so it never opens into them. When this decides the direction,
+	 * the sign of Angle is ignored. Used when a Maze Lock is unlocked by someone, and by Open Away From.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Door|Rotate", meta = (EditCondition = "Mode == EMazeDoorMode::Rotate"))
+	bool bOpenAwayFromOpener = true;
+
 	// ---- Slide ----
 
 	/** Which way it slides. */
@@ -158,6 +165,13 @@ public:
 	/** Start opening. Does nothing if it is already open. */
 	UFUNCTION(BlueprintCallable, Category = "Door")
 	void Open();
+
+	/**
+	 * Start opening, swinging away from an actor so the door does not open into them.
+	 * Only a rotating door that is shut can choose its direction; otherwise this is the same as Open.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Door")
+	void OpenAwayFrom(AActor* Opener);
 
 	/** Start closing. Does nothing if it is already closed. */
 	UFUNCTION(BlueprintCallable, Category = "Door")
@@ -223,7 +237,7 @@ private:
 	void EnsureStarted();
 	/** Remembers where the closed door is, and works out the hinge from it. */
 	void CaptureClosed();
-	void MoveTowards(bool bOpen);
+	void MoveTowards(bool bOpen, float NewTurnSign = 1.f);
 	/** Puts the door at a position between closed (0) and open (1). */
 	void Apply(float Amount);
 	FVector FindSide(EMazeDoorSide Side) const;
@@ -235,12 +249,18 @@ private:
 
 	/** The closed door, in the space of whatever it is attached to. */
 	FTransform Closed = FTransform::Identity;
+	/** The space the door moves in, as it was when the door was last measured. */
+	FTransform ClosedSpaceToWorld = FTransform::Identity;
+	/** 1 to turn the way Angle says, -1 to turn the other way. Chosen when the door sets off from closed. */
+	float TurnSign = 1.f;
 	FBox ClosedBox = FBox(ForceInit);
 	FVector Pivot = FVector::ZeroVector;
 	bool bHasClosed = false;
 
 	/** Collision that was switched off while the door is open, to put back when it closes. */
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, TEnumAsByte<ECollisionEnabled::Type>> SavedCollision;
+	/** Parts hidden while the door has shrunk away, to show again when it comes back. */
+	TArray<TWeakObjectPtr<USceneComponent>> HiddenParts;
 	bool bPassable = false;
 	bool bHidden = false;
 };

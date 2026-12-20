@@ -50,7 +50,14 @@ void UMazeDoorMoverComponent::HandleUnlocked(AMazeLock* Lock, FName KeyId, AActo
 {
 	if (bFollowLock)
 	{
-		Open();
+		if (bOpenAwayFromOpener && ByWhom)
+		{
+			OpenAwayFrom(ByWhom);
+		}
+		else
+		{
+			Open();
+		}
 	}
 }
 
@@ -64,6 +71,28 @@ void UMazeDoorMoverComponent::HandleLocked(AMazeLock* Lock)
 
 void UMazeDoorMoverComponent::Open()
 {
+	MoveTowards(true);
+}
+
+void UMazeDoorMoverComponent::OpenAwayFrom(AActor* Opener)
+{
+	EnsureStarted();
+	if (Opener && Mode == EMazeDoorMode::Rotate && !bMoving && IsClosed())
+	{
+		CaptureClosed();
+		if (bHasClosed)
+		{
+			// Which way does the middle of the door go when it turns the way Angle says? If that is towards
+			// the opener, turn the other way.
+			const FVector Line = Axis == EMazeDoorAxis::X ? FVector::ForwardVector : Axis == EMazeDoorAxis::Y ? FVector::RightVector : FVector::UpVector;
+			const FVector Arm = ClosedBox.GetCenter() - Pivot;
+			const FVector Travel = FQuat(Line, FMath::DegreesToRadians(Angle >= 0.f ? 10.f : -10.f)).RotateVector(Arm) - Arm;
+			const FVector ToOpener = ClosedSpaceToWorld.InverseTransformPosition(Opener->GetActorLocation()) - ClosedBox.GetCenter();
+			const float Chosen = FVector::DotProduct(Travel, ToOpener) > 0.0 ? -1.f : 1.f;
+			MoveTowards(true, Chosen);
+			return;
+		}
+	}
 	MoveTowards(true);
 }
 
@@ -112,9 +141,13 @@ void UMazeDoorMoverComponent::EnsureStarted()
 	}
 }
 
-void UMazeDoorMoverComponent::MoveTowards(bool bOpen)
+void UMazeDoorMoverComponent::MoveTowards(bool bOpen, float NewTurnSign)
 {
 	EnsureStarted();
+	if (!bMoving && IsClosed() && bOpen)
+	{
+		TurnSign = NewTurnSign;   // A door only chooses its way as it sets off from shut.
+	}
 	if (!bMoving)
 	{
 		if (bOpen ? IsOpen() : IsClosed())
@@ -181,6 +214,7 @@ void UMazeDoorMoverComponent::CaptureClosed()
 
 	// The door's box, in the space it moves in: that of whatever the door itself is attached to.
 	const FTransform SpaceToWorld = Door->GetAttachParent() ? Door->GetAttachParent()->GetComponentTransform() : FTransform::Identity;
+	ClosedSpaceToWorld = SpaceToWorld;
 	ClosedBox = FBox(ForceInit);
 	for (const USceneComponent* Part : DoorParts(Door))
 	{
@@ -230,7 +264,7 @@ void UMazeDoorMoverComponent::Apply(float Amount)
 	case EMazeDoorMode::Rotate:
 	{
 		const FVector Line = Axis == EMazeDoorAxis::X ? FVector::ForwardVector : Axis == EMazeDoorAxis::Y ? FVector::RightVector : FVector::UpVector;
-		const FQuat Turn(Line, FMath::DegreesToRadians(Angle * Eased));
+		const FQuat Turn(Line, FMath::DegreesToRadians(Angle * TurnSign * Eased));
 		Rotation = Turn * Rotation;
 		Location = Pivot + Turn.RotateVector(Location - Pivot);
 		break;
@@ -296,6 +330,28 @@ void UMazeDoorMoverComponent::Apply(float Amount)
 	if (bShrunkAway != bHidden)
 	{
 		bHidden = bShrunkAway;
-		Door->SetVisibility(!bHidden, true);
+		if (bHidden)
+		{
+			// Only what can be seen now is hidden, so only that comes back: a part hidden on purpose stays hidden.
+			for (USceneComponent* Part : DoorParts(Door))
+			{
+				if (Part->IsVisible())
+				{
+					HiddenParts.Add(Part);
+					Part->SetVisibility(false);
+				}
+			}
+		}
+		else
+		{
+			for (const TWeakObjectPtr<USceneComponent>& Part : HiddenParts)
+			{
+				if (Part.IsValid())
+				{
+					Part->SetVisibility(true);
+				}
+			}
+			HiddenParts.Reset();
+		}
 	}
 }

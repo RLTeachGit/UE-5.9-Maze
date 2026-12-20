@@ -637,9 +637,10 @@ LAYOUTS = [
     # 3. Levels built by hand.
     {"columns": 3, "box": 0.72, "places": {"LevelMarker": (0, 0), "LevelSetup": (1, 0), "RoomTeleporter": (2, 0)}},
     # 4. Pickups, locks and keys.
-    {"columns": 4, "places": {
-        "MazePickup": (0, 0), "MazeCharacter": (1.5, 0), "MazeLock": (3, 0),
-        "MazeKey": (0, 1), "MazeKeyRing": (1.5, 1), "MazeLockSequence": (3, 1), "MazeDoorMover": (1.5, 2)}},
+    {"columns": 4, "box": 0.66, "places": {
+        "MazePickup": (0, 0), "MazeCharacter": (1.2, 0), "MazeLock": (3, 0),
+        "MazeKey": (0, 1), "MazeKeyRing": (1.2, 1), "MazeLockSequence": (2.05, 1), "MazeDoor": (3, 1),
+        "MazeDoorMover": (2.05, 2)}},
     # 5. Player, enemies and missiles.
     {"columns": 4, "places": {
         "MazeCharacter": (1.5, 0), "MazeEnemy": (0, 1), "MazeProjectile": (1.5, 1), "MazePickup": (3, 1),

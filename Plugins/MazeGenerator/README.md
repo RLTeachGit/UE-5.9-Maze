@@ -188,6 +188,31 @@ Suggested content layout, already created in this project: `Content/LockAndKey/L
 5. In `Content/LockAndKey/Keys`, create a Blueprint Class with parent **Maze Key**, name it `BP_Key`, and add a mesh. Turn the mesh's collision off: the built-in Collider does the touching.
 6. Place both in the level and give them the same **Key ID** (for example `Red`). Play: walk into the key, then into the door.
 
+### The ready-made door
+
+**Maze Door** is a Maze Lock that already looks like a door: a painted steel door in a frame, with a window, a handle, hinges and a plate along the bottom, and a Maze Door Mover that swings it open when it is unlocked. It is built from stretched cubes, so there is no mesh to import. Use it as a Room Level's **Door Class**, drag it into a doorway, or make a Blueprint child to restyle it.
+
+![The ready-made Maze Door](../../Documentation/images/maze_door.jpg)
+
+| Setting | Default | What it does |
+|---|---|---|
+| Door Width / Door Height / Frame Depth | 100 / 220 / 25 | The opening it fills. A Room Level sets these for each doorway. |
+| Frame Width | 5 | Width of the frame's bars. 0 leaves the frame out. |
+| Leaf Thickness | 5 | Thickness of the door itself. |
+| Window | on | Cut a window in the door. |
+| Window Width / Window Height / Window Bottom | 45 / 45 / 140 | The window's size, and the height of its bottom edge above the floor. Kept inside the door if too big. |
+| Glass Material | none | What the pane is made of. Use a translucent material. With none, the pane is not drawn. |
+| Glass Blocks | on | The pane stops the player and missiles, drawn or not. |
+| Door Color / Frame Color / Metal Color | greys | Metal is the handle, hinges and bottom plate. Colours look much lighter in a bright level than in the picker. |
+| Hinge On Left | on | Left as seen from inside the room. The handle goes on the other side. |
+| Opens Into Room | on | Off swings out of the room. Only used when nobody in particular opened the door: unlocked by someone, it swings away from them. |
+| Handle Height | 100 | Height of the handle above the floor. |
+
+- **It is not stretched.** When a Room Level fits it to a doorway it lays every part out again at the new size (**Set Opening Size**), so a double-width doorway gets a wider door with the same handle, frame and window.
+- **To open it another way,** select its **Mover** component in a Blueprint child and change the Mode to Slide or Scale, or the Duration.
+- **After changing a setting from a Blueprint at run time,** call **Rebuild Door**.
+- **Sounds:** select the Mover and add its **On Started Opening** event.
+
 ### Opening and closing a door
 
 **Maze Door Mover** is a component that opens and closes whatever it hangs under. Add it below your door mesh in the Components list. Closing is the same movement backwards.
@@ -211,6 +236,7 @@ Left and right are as seen from inside the room, looking out through the doorway
 | Node or event | What it does |
 |---|---|
 | Open / Close / Toggle | Start moving. Toggle turns round a door that is half way. |
+| Open Away From | Open a rotating door so it swings away from an actor, for example the player who pressed the button. |
 | Set Open Amount | Jump to a position, 0 closed to 1 open. No events fire. |
 | Is Open / Is Closed / Is Moving / Get Open Amount | Where it is now. |
 | **On Started Opening** / **On Started Closing** | Fire the moment the door sets off, and again if it turns round half way. The place to play a sound. |
@@ -218,7 +244,8 @@ Left and right are as seen from inside the room, looking out through the doorway
 
 Good to know:
 
-- **Not only for locks.** On any other actor, call **Open** and **Close** yourself, for example from a trigger box.
+- **It never opens into the player.** With **Open Away From Opener** on (the default), a rotating door on a Maze Lock swings away from whoever unlocked it, from either side. The sign of Angle is then only used when nobody in particular opened it. Untick it to always swing the way Angle says.
+- **Not only for locks.** On any other actor, call **Open** and **Close** yourself, for example from a trigger box. Use **Open Away From** with the player to get the same safe swing.
 - **One mover per mesh.** For a pair of doors, give each mesh its own mover: one hinged Left, the other Right.
 - **It works with doors the level has stretched.** The mover measures the door each time it sets off from closed, so the hinge is always at the real edge.
 

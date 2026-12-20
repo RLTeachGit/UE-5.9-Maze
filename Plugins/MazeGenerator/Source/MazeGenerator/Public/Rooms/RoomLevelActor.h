@@ -406,6 +406,7 @@ public:
 	 * If the door has a component called Visuals (every Maze Lock does), the meshes hanging on it are stretched and
 	 * nothing else, so the touch area keeps its size. Without one, the meshes hanging on the root are stretched.
 	 * Each mesh is stretched by itself, so it can still swing on a hinge afterwards without being pulled out of shape.
+	 * A Maze Door is not stretched: it lays itself out again at the new size, so its handle and frame keep their shape.
 	 * Returns false if the door has no mesh to measure.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Rooms|Doors")

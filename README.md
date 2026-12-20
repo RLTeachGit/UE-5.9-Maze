@@ -364,7 +364,22 @@ The game mode puts the widget on screen once when the level starts, and it stays
 
 ## Doors, locks and keys
 
-A locked door is two Blueprints: a door built on **Maze Lock** and a key built on **Maze Key**. The lock keeps the rules, and a **Maze Door Mover** does the opening, so there are no nodes to wire.
+A locked door is a door built on **Maze Lock** and a key built on **Maze Key**. The lock keeps the rules, and a **Maze Door Mover** does the opening, so there are no nodes to wire.
+
+### The ready-made door
+
+The quickest door needs no Blueprint at all: **Maze Door** is a steel door in a frame, with a window, a handle and hinges. It is a Maze Lock with a Maze Door Mover already inside, so it stays shut until the right key is used and then swings open.
+
+![The ready-made Maze Door](Documentation/images/maze_door.jpg)
+
+*The ready-made Maze Door, shut and open. The pane uses a glass material set on the door.*
+
+1. Select the Room Level and set **Door Class** to **Maze Door**. Every doorway gets one, laid out to fit however wide the doorway is.
+2. To change it, make a Blueprint Class with **Maze Door** as its parent and use that as the Door Class instead. In its Class Defaults, under **Door**, set the colours, the window's size and height, which side the hinges are on and whether it swings into the room.
+3. For glass in the window, set **Glass Material** to a translucent material of your own. With none, the window is an open hole that still stops the player.
+4. Set **Key Id** to match your key, as in step 2 below.
+
+Colours look a good deal lighter in a brightly lit level than in the colour picker, so choose darker than you think. To make your own door from a mesh instead, follow step 1.
 
 ### Step 1: make the door
 
@@ -398,6 +413,7 @@ Change **Mode** on the Maze Door Mover. Closing is always the same movement back
 - **One key opens one door.** The lock has **Consume Key** ticked, so the key is used up. Untick it on the door to let one key open every door.
 - **Sounds and scores.** Select the mover and press **+** beside an event to get it in the graph. **On Started Opening** and **On Started Closing** fire as the door sets off, which is the moment for a sound. **On Opened** and **On Closed** fire when it has finished.
 - **No key in the player's hand.** Add **Event Unlock Failed** to the door and print a message such as "You need the gold key".
+- **It never opens into the player.** A swinging door opens away from whoever unlocked it, from either side. To always swing one way, untick **Open Away From Opener** on the mover.
 - **Not only for locks.** Put a mover under any mesh and call **Open**, **Close** or **Toggle** on it yourself.
 
 ## Player Tracker: record and replay a run

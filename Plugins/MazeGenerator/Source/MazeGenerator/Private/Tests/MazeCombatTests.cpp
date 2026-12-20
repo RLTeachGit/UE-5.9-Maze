@@ -24,6 +24,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Tests/MazeCombatTestTypes.h"
 #include "Rooms/RoomLevelActor.h"
+#include "LockAndKey/MazeDoor.h"
+#include "Components/InstancedStaticMeshComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -521,6 +523,123 @@ bool FMazeDoorMoverTest::RunTest(const FString&)
 	Loose->Duration = 0.f;
 	Loose->Open();
 	TestTrue(TEXT("a mover with no door is harmless"), Loose->GetDoor() == nullptr && Loose->IsOpen());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The ready-made door: laid out from its settings, sized to a doorway without stretching, and opened by its lock.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMazeReadyMadeDoorTest, "Maze.Door.ReadyMade", CombatTestFlags)
+bool FMazeReadyMadeDoorTest::RunTest(const FString&)
+{
+	FCombatWorld T;
+	AMazeDoor* Door = T.Make<AMazeDoor>();
+	if (!TestNotNull(TEXT("door"), Door))
+	{
+		return false;
+	}
+	const auto Parts = [Door](const TCHAR* Name) { return FindObject<UInstancedStaticMeshComponent>(Door, Name); };
+	UStaticMeshComponent* Glass = FindObject<UStaticMeshComponent>(Door, TEXT("Glass"));
+	if (!TestTrue(TEXT("has its parts"), Parts(TEXT("FrameParts")) && Parts(TEXT("HingeParts")) && Parts(TEXT("LeafParts")) && Parts(TEXT("MetalParts")) && Glass && Door->GetLeaf() && Door->GetMover()))
+	{
+		return false;
+	}
+	// The whole door, and the part that swings, in the door's own space.
+	const auto BoxOf = [Door](const UPrimitiveComponent* Component)
+	{
+		return Component->CalcBounds(Component->GetComponentTransform().GetRelativeTransform(Door->GetActorTransform())).GetBox();
+	};
+
+	// As made: 100 wide, 220 high, in a wall 25 thick.
+	TestEqual(TEXT("two posts and a top bar"), Parts(TEXT("FrameParts"))->GetInstanceCount(), 3);
+	TestEqual(TEXT("four hinges"), Parts(TEXT("HingeParts"))->GetInstanceCount(), 4);
+	TestEqual(TEXT("four panels and four pieces of trim round the window"), Parts(TEXT("LeafParts"))->GetInstanceCount(), 8);
+	TestEqual(TEXT("bottom plate, handle plate and two levers"), Parts(TEXT("MetalParts"))->GetInstanceCount(), 4);
+	FBox Frame = BoxOf(Parts(TEXT("FrameParts")));
+	TestTrue(TEXT("frame fills the opening"), Frame.Min.Equals(FVector(-12.5, -50.0, 0.0), 0.1) && Frame.Max.Equals(FVector(12.5, 50.0, 220.0), 0.1));
+	FBox Leaf = BoxOf(Parts(TEXT("LeafParts")));
+	TestTrue(TEXT("door fills the frame"), FMath::IsNearlyEqual(Leaf.Min.Y, -45.0, 0.1) && FMath::IsNearlyEqual(Leaf.Max.Y, 45.0, 0.1) && FMath::IsNearlyEqual(Leaf.Max.Z, 215.0, 0.1) && Leaf.Min.Z < 1.0);
+	FBox Pane = BoxOf(Glass);
+	TestTrue(TEXT("pane sits in the window"), Pane.Min.Equals(FVector(-0.5, -22.5, 140.0), 0.1) && Pane.Max.Equals(FVector(0.5, 22.5, 185.0), 0.1));
+	TestTrue(TEXT("no glass material: the pane is not drawn but still blocks"), !Glass->IsVisible() && Glass->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("handle is on the side away from the hinges"), BoxOf(Parts(TEXT("MetalParts"))).Max.X > 5.0 && Door->GetMover()->Hinge == EMazeDoorSide::Left);
+	TestTrue(TEXT("swings into the room"), Door->GetMover()->Angle == 90.f && Door->GetMover()->GetDoor() == Door->GetLeaf());
+
+	// A Room Level sizes it: laid out again, not stretched.
+	TestTrue(TEXT("fitted"), ARoomLevelActor::FitDoorToOpening(Door, FVector(30.0, 200.0, 250.0)));
+	TestTrue(TEXT("took the size"), Door->DoorWidth == 200.f && Door->DoorHeight == 250.f && Door->FrameDepth == 30.f);
+	Frame = BoxOf(Parts(TEXT("FrameParts")));
+	TestTrue(TEXT("frame fills the new opening"), Frame.Min.Equals(FVector(-15.0, -100.0, 0.0), 0.1) && Frame.Max.Equals(FVector(15.0, 100.0, 250.0), 0.1));
+	TestTrue(TEXT("nothing was stretched"), Parts(TEXT("LeafParts"))->GetComponentScale().Equals(FVector::OneVector) && Door->GetLeaf()->GetComponentScale().Equals(FVector::OneVector));
+	Pane = BoxOf(Glass);
+	TestTrue(TEXT("window keeps its size"), FMath::IsNearlyEqual(Pane.GetSize().Y, 45.0, 0.1) && FMath::IsNearlyEqual(Pane.GetSize().Z, 45.0, 0.1));
+	Door->SetOpeningSize(FVector(0.0, 0.0, 0.0));
+	TestTrue(TEXT("a size of nothing changes nothing"), Door->DoorWidth == 200.f && Door->DoorHeight == 250.f);
+
+	// Settings.
+	Door->GlassMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	Door->bGlassBlocks = false;
+	Door->RebuildDoor();
+	TestTrue(TEXT("with a material the pane is drawn"), Glass->IsVisible() && Glass->GetMaterial(0) == Door->GlassMaterial);
+	TestTrue(TEXT("glass can be told not to block"), Glass->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Door->bWindow = false;
+	Door->RebuildDoor();
+	TestEqual(TEXT("no window: one panel"), Parts(TEXT("LeafParts"))->GetInstanceCount(), 1);
+	TestTrue(TEXT("no window: no pane"), !Glass->IsVisible());
+	Door->bWindow = true;
+	Door->WindowWidth = 5000.f;
+	Door->WindowHeight = 5000.f;
+	Door->RebuildDoor();
+	Pane = BoxOf(Glass);
+	Leaf = BoxOf(Parts(TEXT("LeafParts")));
+	TestTrue(TEXT("a window too big is kept inside the door"), Pane.Min.Y > Leaf.Min.Y && Pane.Max.Y < Leaf.Max.Y && Pane.Max.Z < Leaf.Max.Z);
+	Door->FrameWidth = 0.f;
+	Door->RebuildDoor();
+	TestEqual(TEXT("no frame"), Parts(TEXT("FrameParts"))->GetInstanceCount(), 0);
+	Door->bHingeOnLeft = false;
+	Door->RebuildDoor();
+	TestTrue(TEXT("hinges on the right still swing into the room"), Door->GetMover()->Hinge == EMazeDoorSide::Right && Door->GetMover()->Angle == -90.f);
+	Door->bOpensIntoRoom = false;
+	Door->RebuildDoor();
+	TestTrue(TEXT("or out of it"), Door->GetMover()->Angle == 90.f);
+
+	// It is a lock: unlocking swings the door, with nothing wired up.
+	Door->GetMover()->Duration = 0.f;
+	TestTrue(TEXT("starts locked and shut"), Door->IsLocked() && Door->GetMover()->IsClosed());
+	Door->ForceUnlock();
+	TestTrue(TEXT("unlocking opens it"), Door->GetMover()->IsOpen());
+	TestTrue(TEXT("the door turned a quarter turn"), FMath::IsNearlyEqual(FMath::Abs(Door->GetLeaf()->GetRelativeRotation().Yaw), 90.0, 0.1));
+	TestTrue(TEXT("the frame stayed put"), Parts(TEXT("FrameParts"))->GetRelativeRotation().IsNearlyZero());
+	Door->Relock();
+	TestTrue(TEXT("locking shuts it"), Door->GetMover()->IsClosed() && Door->GetLeaf()->GetRelativeRotation().IsNearlyZero(0.01));
+
+	// It swings away from whoever opens it, from either side, so it never opens into them.
+	AMazeTestPlayer* Inside = T.Make<AMazeTestPlayer>(FVector(-200.0, 0.0, 100.0));
+	AMazeTestPlayer* Outside = T.Make<AMazeTestPlayer>(FVector(200.0, 0.0, 100.0));
+	Door->ForceUnlock(Inside);
+	TestTrue(TEXT("opened from inside, it swings out"), Door->GetMover()->IsOpen() && BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X > 20.0);
+	Door->Relock();
+	Door->ForceUnlock(Outside);
+	TestTrue(TEXT("opened from outside, it swings in"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X < -20.0);
+	Door->Relock();
+	Door->bHingeOnLeft = true;
+	Door->bOpensIntoRoom = true;
+	Door->RebuildDoor();
+	Door->ForceUnlock(Inside);
+	TestTrue(TEXT("the same with the hinges on the other side"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X > 20.0);
+	Door->Relock();
+	Door->ForceUnlock();
+	TestTrue(TEXT("opened by nobody, it swings the way it is set to"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X < -20.0);
+	Door->Relock();
+	Door->GetMover()->bOpenAwayFromOpener = false;
+	Door->ForceUnlock(Outside);
+	TestTrue(TEXT("told not to choose, it swings the way it is set to"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X < -20.0);
+	Door->Relock();
+	Door->GetMover()->OpenAwayFrom(Outside);
+	TestTrue(TEXT("Open Away From chooses whatever the setting"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X < -20.0);
+	Door->GetMover()->Close();
+	Door->GetMover()->OpenAwayFrom(Inside);
+	TestTrue(TEXT("and from the other side"), BoxOf(Parts(TEXT("LeafParts"))).GetCenter().X > 20.0);
 	return true;
 }
 

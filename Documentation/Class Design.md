@@ -261,7 +261,13 @@ classDiagram
         Open(), Close()
         On Opened, On Closed
     }
+    class MazeDoor {
+        colours, window, hinge side
+        SetOpeningSize()
+    }
     class MazeCharacter
+    MazeLock <|-- MazeDoor : is a
+    MazeDoor o-- MazeDoorMover : has a
     MazeDoorMover ..> MazeLock : listens to
     MazePickup <|-- MazeKey : is a
     MazeLock <|-- MazeLockSequence : is a
@@ -279,6 +285,7 @@ classDiagram
 | **Maze Lock Sequence** | Several locks that must be opened in order. |
 | **Maze Key Ring** | The keys someone is carrying. |
 | **Maze Door Mover** | Opens and closes the mesh it hangs under, and says when it has finished. |
+| **Maze Door** | A lock that looks like a door: frame, window, handle, and a mover to swing it. |
 
 ### Why it is built this way
 
@@ -293,6 +300,8 @@ classDiagram
 **The lock knows the rules, not the looks.** Maze Lock has no door mesh. It announces **On Unlocked**, and a Blueprint child decides what that looks like: a door swings, a bridge lowers, a light turns green. One class of rules serves any number of appearances.
 
 **The look is a part too.** Maze Door Mover is a component that swings, slides or shrinks a mesh. It listens for the lock's Unlocked and Locked announcements; the lock has never heard of it. So the rules (Maze Lock) and the movement (Maze Door Mover) are separate parts you combine: the same mover opens a door on a lock, a gate on a trigger box, or a lid on a chest. It announces **On Started Opening**, **On Opened**, **On Started Closing** and **On Closed** in turn, so whatever owns it can react without the mover knowing who that is.
+
+**Both ideas in one class.** Maze Door is the ready-made door, and it is built from the two rules above. It **is a** Maze Lock, so everything that works with a lock works with it: keys, sequences, Door Class. It **has a** Maze Door Mover, so opening is a part it was given, not code it had to write. The class itself adds only what is new: how a door looks.
 
 **The pickup decides what it does.** Maze Pickup has an overridable **Apply To**. Left alone, it tells the player "collect me". A potion overrides it to tell the player "heal by my Value" instead. The player is not changed to learn about potions. This idea is big enough to have its own section, next.
 
@@ -630,6 +639,7 @@ sequenceDiagram
 | Maze Lock Sequence | Thing in level | Maze Lock | Locks that open in order |
 | Maze Key Ring | Part | Component | The keys someone carries |
 | Maze Door Mover | Part | Scene component | Opens and closes a door mesh |
+| Maze Door | Thing in level | Maze Lock | A ready-made door with a window |
 | Maze Character | Player | Character | Walks, looks, has health, is told things |
 | Maze Enemy | Thing in level | Character | Attacks the player and can be hit |
 | Maze Projectile | Thing in level | Actor | A missile that tells the player on landing |

@@ -6,6 +6,7 @@
 
 #include "Rooms/RoomLevelActor.h"
 #include "LockAndKey/MazePickup.h"
+#include "LockAndKey/MazeDoor.h"
 #include "Enemies/MazeEnemy.h"
 #include "Rooms/RoomLayout.h"
 #include "Rooms/RoomLayoutGenerator.h"
@@ -866,6 +867,13 @@ bool ARoomLevelActor::FitDoorToOpening(AActor* Door, FVector OpeningSize)
 	if (!Door || !Door->GetRootComponent() || OpeningSize.Y <= 0.0 || OpeningSize.Z <= 0.0)
 	{
 		return false;
+	}
+
+	// A Maze Door knows how to lay itself out at any size, which looks better than being stretched.
+	if (AMazeDoor* ReadyMade = Cast<AMazeDoor>(Door))
+	{
+		ReadyMade->SetOpeningSize(OpeningSize);
+		return true;
 	}
 
 	// The look of a Maze Lock hangs on its Visuals point. Stretching that leaves the touch area alone.
